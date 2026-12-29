@@ -5,16 +5,16 @@ public enum InputState: Sendable {
   case selectingCandidate
   case abbreviation
 
-  public var enterActions: [EnterAction] {
+  public var enterAction: EnterAction {
     switch self {
     case .idle, .direct:
-      [.passThrough]
+      .passThrough
     case .composing(let text):
-      text.isEmpty ? [.passThrough] : [.commit(text), .passThrough]
+      text.isEmpty ? .passThrough : .commit(text)
     case .selectingCandidate:
-      [.acceptCandidate]
+      .acceptCandidate
     case .abbreviation:
-      [.finishAbbreviation]
+      .finishAbbreviation
     }
   }
 }

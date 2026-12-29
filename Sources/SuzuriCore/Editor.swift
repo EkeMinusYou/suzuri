@@ -438,18 +438,15 @@ public struct Editor: Sendable {
     if action == .enter {
       let state: InputState =
         selecting ? .selectingCandidate : abbrev ? .abbreviation : .composing(markedText: marked)
-      var result = [Effect]()
-      for a in state.enterActions {
-        switch a {
-        case .passThrough: result.append(.pass)
-        case .commit: result += commit()
-        case .acceptCandidate: accept()
-        case .finishAbbreviation:
-          abbrev = false
-          invalidate()
-        }
+      switch state.enterAction {
+      case .passThrough: return [.pass]
+      case .commit: return commit()
+      case .acceptCandidate: accept()
+      case .finishAbbreviation:
+        abbrev = false
+        invalidate()
       }
-      return result
+      return []
     }
     if action == .tab {
       guard !suggestion.isEmpty else { return [.pass] }

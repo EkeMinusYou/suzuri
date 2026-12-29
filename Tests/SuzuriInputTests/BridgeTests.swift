@@ -95,10 +95,10 @@ private struct Harness {
   #expect(accepted && h.editor.active && !h.editor.selecting)
   h.doc.calls = []
   if !h.key("\r", code: 36) { h.doc.calls.append("host enter") }
-  #expect(h.doc.calls == ["insert", "host enter"])
+  #expect(h.doc.calls == ["insert"])
   #expect(h.doc.body.string == "今日" && h.doc.marked == missing)
   let idle = h.key("\r", code: 76)
-  #expect(!idle && h.doc.calls.count == 2)
+  #expect(!idle && h.doc.calls.count == 1)
 }
 
 @MainActor @Test func undoWithMarkedSuffix() throws {
@@ -214,4 +214,15 @@ private struct Harness {
   #expect(h.editor.suggestion == "晴れ")
   h.key("", code: 123)
   #expect(h.doc.calls.count == 3 && h.doc.selection.location < 3)
+}
+
+@MainActor @Test(arguments: [UInt16(36), UInt16(76)])
+func onlyIdleEnterReachesHost(code: UInt16) throws {
+  var h = try Harness()
+  h.type("kyp")
+  var submissions = 0
+  if !h.key("\r", code: code) { submissions += 1 }
+  #expect(submissions == 0 && h.doc.body.string == "きょう" && !h.editor.active)
+  if !h.key("\r", code: code) { submissions += 1 }
+  #expect(submissions == 1 && h.doc.calls.filter { $0 == "insert" }.count == 1)
 }

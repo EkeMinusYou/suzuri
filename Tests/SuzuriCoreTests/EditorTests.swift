@@ -66,7 +66,7 @@ extension Editor {
   e.feed("ha")
   #expect(e.marked == "今日 は")
   let effects = e.act(.enter)
-  guard effects.count == 2, case .commit(let event) = effects[0], case .pass = effects[1] else {
+  guard effects.count == 1, case .commit(let event) = effects[0] else {
     Issue.record("enter")
     return
   }
@@ -104,7 +104,10 @@ private struct Fake: TextClient {
   let accept = e.act(.enter)
   #expect(e.deliver(accept, to: &client))
   let commit = e.act(.enter)
-  if !e.deliver(commit, to: &client) { client.calls.append("enter") }
+  #expect(e.deliver(commit, to: &client))
+  #expect(client.calls.last == "insert 👩‍💻")
+  let idle = e.act(.enter)
+  if !e.deliver(idle, to: &client) { client.calls.append("enter") }
   #expect(client.calls == ["mark 👩‍💻 5", "mark 👩‍💻 5", "insert 👩‍💻", "enter"])
 }
 
