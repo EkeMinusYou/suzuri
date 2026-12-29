@@ -34,6 +34,16 @@ enum Block {
   }
 }
 
+// Short kana readings are ambiguous. Long phrases, names in Latin script and spacing
+// choices already carry their own context and should generalize across sentences.
+private func scoreKey(_ reading: String, contextID: String) -> String {
+  guard !contextID.isEmpty, reading.utf8.count <= 15,
+    reading.unicodeScalars.allSatisfy({ (0x3041...0x3096).contains($0.value) || $0.value == 0x30fc }
+    )
+  else { return reading }
+  return "kana/" + contextID + "/" + reading
+}
+
 private struct Delta: Codable {
   let app: String
   let keys: [[String]]
@@ -132,7 +142,10 @@ public final class Store {
     for parts in groups where !parts.reading.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     {
       let variant = Variant(parts: parts, exceptions: event.exceptions)
-      let key = [parts.reading, String(decoding: try encoder.encode(variant), as: UTF8.self)]
+      let key = [
+        scoreKey(parts.reading, contextID: event.contextID),
+        String(decoding: try encoder.encode(variant), as: UTF8.self),
+      ]
       keys.append(key)
     }
     for token in event.parts.surface.split(whereSeparator: { !$0.isASCII || !$0.isLetter })
@@ -196,20 +209,30 @@ public final class Store {
     generation = try epoch()
   }
 
-  func matches(_ keys: Set<String>, app: String) throws -> [String: [String]] {
+  func matches(_ keys: Set<String>, app: String, contextID: String = "") throws -> [String:
+    [String]]
+  {
     var result = [String: [String]]()
     let values = Array(keys.sorted().prefix(800))
     guard !values.isEmpty else { return result }
+    var unscoped = [String: String]()
+    let lookup = values.map { reading in
+      let key = scoreKey(reading, contextID: contextID)
+      unscoped[key] = reading
+      return key
+    }
     let list = Array(repeating: "?", count: values.count).joined(separator: ",")
     try run(
       "SELECT reading,variant,SUM(score*CASE WHEN app=? THEN 4 ELSE 1 END) AS total FROM scores WHERE reading IN ("
         + list + ") GROUP BY reading,variant HAVING total>=2 ORDER BY total DESC,variant LIMIT 256",
-      [app] + values
+      [app] + lookup
     ) { s in
       guard let k = sqlite3_column_text(s, 0), let p = sqlite3_column_text(s, 1),
         let v = try? JSONDecoder().decode(Variant.self, from: Data(String(cString: p).utf8))
       else { return }
-      result[String(cString: k), default: []].append(v.words.joined())
+      if let reading = unscoped[String(cString: k)] {
+        result[reading, default: []].append(v.words.joined())
+      }
     }
     try run(
       "SELECT reading,word FROM personal WHERE reading IN (" + list + ") ORDER BY rowid LIMIT 256",
@@ -221,11 +244,11 @@ public final class Store {
     return result
   }
 
-  public func variants(_ reading: String, app: String) throws -> [Variant] {
+  public func variants(_ reading: String, app: String, contextID: String = "") throws -> [Variant] {
     var result = [Variant]()
     try run(
       "SELECT variant FROM scores WHERE reading=? GROUP BY variant ORDER BY SUM(score*CASE WHEN app=? THEN 4 ELSE 1 END) DESC, variant LIMIT 12",
-      [reading, app]
+      [scoreKey(reading, contextID: contextID), app]
     ) { s in
       if let p = sqlite3_column_text(s, 0),
         let v = try? JSONDecoder().decode(Variant.self, from: Data(String(cString: p).utf8))

@@ -79,7 +79,8 @@ public actor Pipeline {
     }
     let reading = converter.reading(job)
     lexicon?.add(reading, to: &converter.words)
-    let learned = (try? store?.variants(reading, app: job.app)) ?? []
+    let scope = job.contextID
+    let learned = (try? store?.variants(reading, app: job.app, contextID: scope)) ?? []
     if let store {
       let chars = Array(reading.suffix(64))
       var queries = Set([reading])
@@ -90,7 +91,7 @@ public actor Pipeline {
           if key.count >= 2 { queries.insert(key) }
         }
       }
-      converter.preferences = (try? store.matches(queries, app: job.app)) ?? [:]
+      converter.preferences = (try? store.matches(queries, app: job.app, contextID: scope)) ?? [:]
       for (key, options) in converter.preferences {
         converter.words[key] = options + (converter.words[key] ?? [])
       }

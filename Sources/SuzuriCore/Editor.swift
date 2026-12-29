@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public enum Action: String, Sendable, CaseIterable {
@@ -5,7 +6,15 @@ public enum Action: String, Sendable, CaseIterable {
     previous, cancel, japanese, direct, shorten, extend, tab, kana, halfKana, wide, undo, reconvert
 }
 
+// Use the same suffix for lookup and recording without persisting surrounding text.
+private func suffixID(_ text: String) -> String {
+  let suffix = text.suffix(5)
+  guard !suffix.isEmpty else { return "" }
+  return Data(SHA256.hash(data: Data(suffix.utf8)).prefix(16)).base64EncodedString()
+}
+
 public struct Request: Sendable {
+  package var contextID: String { suffixID(context) }
   public let rules: Rules
   public let session: UUID
   public let generation: Int
@@ -27,6 +36,7 @@ public struct Response: Sendable {
 }
 
 public struct Commit: Sendable {
+  package let contextID: String
   public let id: UUID
   public let app: String
   public let parts: [Piece]
@@ -211,7 +221,8 @@ public struct Editor: Sendable {
       return []
     }
     let event = Commit(
-      id: UUID(), app: app, parts: pieces, text: marked, manual: manual || selecting,
+      contextID: suffixID(context), id: UUID(), app: app, parts: pieces, text: marked,
+      manual: manual || selecting,
       exceptions: exceptions)
     previous = (event, strokes, context)
     context = String((context + event.text).suffix(64))
@@ -393,7 +404,10 @@ public struct Editor: Sendable {
       if !active && !abbrev {
         previous = nil
         return [
-          .commit(Commit(id: UUID(), app: app, parts: [], text: " ", manual: false, exceptions: []))
+          .commit(
+            Commit(
+              contextID: "", id: UUID(), app: app, parts: [], text: " ", manual: false,
+              exceptions: []))
         ]
       }
       edit(cursor..<cursor, [Stroke(char: " ", literal: true)])
