@@ -87,6 +87,16 @@ public actor Pipeline {
       }
     }
     guard !Task.isCancelled else { return Response([]) }
+    if job.okuri == nil, !job.pieces.contains(where: \.fixed), reading.count > 1,
+      reading.first == ">" || reading.last == ">"
+    {
+      let base = String(reading.first == ">" ? reading.dropFirst() : reading.dropLast())
+      let candidates = exact(reading, app: job.app) + exact(base, app: job.app) + [base]
+      var result = Response(candidates.map { job.pieces.merged($0) })
+      result.dictionary = [reading: candidates]
+      result.previewOnly = preview
+      return result
+    }
     clauses.begin(job.session)
     var scored = false
     var result = converter.predict(
@@ -124,7 +134,16 @@ public actor Pipeline {
       model: { [decoder] kana, context in
         clauses.resolve(kana, context: context) { try? decoder?.convert(kana, context: context) }
       })
-    if job.okuri == nil, reading.count >= 2,
+    if job.okuri == nil, !job.pieces.contains(where: \.fixed) {
+      let numeric = Expressions.numbers(reading) { exact($0, app: job.app) }
+      let dates = Expressions.dates(reading, formats: settings.dateFormats)
+      if !numeric.isEmpty || !dates.isEmpty {
+        let extra = (numeric + dates).map { job.pieces.merged($0) }
+        result.choices.insert(contentsOf: extra, at: min(1, result.choices.count))
+        result.dictionary[reading, default: []] += numeric + dates
+      }
+    }
+    if settings.showCompletion, job.okuri == nil, reading.count >= 2,
       reading.allSatisfy({ ("ぁ"..."ゖ").contains($0) || $0 == "ー" })
     {
       let personal = (try? store?.completions(reading)) ?? []
@@ -148,6 +167,10 @@ extension Pipeline {
         imported = settings.dictionary
       } catch {}
     }
+  }
+  private func exact(_ key: String, app: String) -> [String] {
+    let personal = (try? store?.variants(key, app: app).map { $0.words.joined() }) ?? []
+    return personal + (dictionaries.lexicon?.find(key) ?? [])
   }
   package func abbreviation(_ query: AbbreviationQuery, settings: Settings) throws -> [String] {
     try Task.checkCancellation()
@@ -174,6 +197,8 @@ extension Pipeline {
     case .convert:
       values = try store?.variants(key, app: query.app).map { $0.words.joined() } ?? []
       values += dictionaries.lexicon?.find(key) ?? []
+      values += Expressions.numbers(key) { exact($0, app: query.app) }
+      values += Expressions.dates(key, formats: settings.dateFormats)
     case .complete:
       values = try store?.completions(key) ?? []
       values += dictionaries.lexicon?.completions(key) ?? []

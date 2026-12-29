@@ -32,3 +32,42 @@ import Testing
   try db.removeSource(list[0].id)
   #expect(try db.matches(["あ"], app: "")["あ"] == ["阿"])
 }
+
+@Test func numericDateAndAffixConversion() async throws {
+  let n = try #require(NumericReading("だい12かい3456"))
+  #expect(n.key == "だい#かい#")
+  #expect(n.expand("第#1回#8") == "第１２回3,456")
+  #expect(n.expand("#2 #3") == "一二 三千四百五十六")
+  #expect(n.expand("#0") == nil)
+  #expect(NumericReading("76")?.expand("#9") == "７六")
+  #expect(NumericReading("70")?.expand("#9") == nil)
+  let now = Date()
+  #expect(
+    Expressions.dates("きょう", now: now, formats: ["yyyyMMdd"])
+      != Expressions.dates("あす", now: now, formats: ["yyyyMMdd"]))
+  let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: url) }
+  let db = try Store(url: url)
+  try db.importSKK("だい> /第/\n>さん /様/\nだい# /第#0/")
+  let p = Pipeline(weights: nil, database: url)
+  let settings = Settings(rules: try Rules(""))
+  var e = Editor(rules: settings.rules)
+  func type(_ s: String) { for c in s { _ = e.key(String(c), character: c, settings: settings) } }
+  func predict() async throws {
+    let request = try #require(e.request)
+    let result = await p.predict(request, settings: settings)
+    e.receive(result, for: request, openingMenu: true)
+  }
+  type(":だい>")
+  try await predict()
+  #expect(e.selecting && e.marked == "第")
+  type(">さん")
+  _ = e.act(.space)
+  try await predict()
+  #expect(e.marked == "様")
+  _ = e.act(.enter)
+  type(":だい12")
+  _ = e.act(.space)
+  try await predict()
+  #expect(e.candidates.contains("第12"))
+}

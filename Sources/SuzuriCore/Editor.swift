@@ -509,6 +509,14 @@ public struct Editor: Sendable {
   mutating func insert(_ ch: Character) -> [Effect] {
     deferredMenu = nil
     if direct { return [.pass] }
+    if ch == ">", !abbrev, !completesRule(ch), okuriStart == nil, converting || selecting {
+      let events = selecting ? commit() : []
+      converting = true
+      let prefix = active && cursor == strokes.count && strokes.first?.char != ">"
+      edit(cursor..<cursor, [Stroke(char: ch, literal: false)])
+      if prefix { return events + act(.space) }
+      return events
+    }
     if ch == conversionKey && !abbrev && !completesRule(ch) {
       if converting && !selecting && active && cursor == strokes.count && locked.isEmpty {
         if okuriStart != nil { return [] }

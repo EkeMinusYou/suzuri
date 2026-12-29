@@ -3,6 +3,8 @@ import Foundation
 public struct Settings: Sendable {
   public var rules: Rules
   public var live = true, autoCommit = true, spacing = true, learning = true, direct = false
+  public var dateFormats = ["yyyy年M月d日", "yyyy-MM-dd", "M月d日(E)", "GGGGy年M月d日"]
+  public var showCompletion = true
   public var dictionary = ""
   public var conversionKey: Character = ":"
   fileprivate var disabled = Set<String>()
