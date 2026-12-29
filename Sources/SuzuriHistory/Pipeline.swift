@@ -8,6 +8,7 @@ public actor Pipeline {
   private let database: URL?
   private let weights: URL?
   private var loaded = false
+  private let completion = Completion()
   private var imported = ""
   public init(weights: URL?, database: URL? = nil) {
     self.weights = weights
@@ -62,9 +63,12 @@ public actor Pipeline {
         converter.words[key] = options.map { $0.words.joined() } + (converter.words[key] ?? [])
       }
     }
-    let result = converter.predict(job, learned: learned) { [decoder] kana, context in
+    var result = converter.predict(job, learned: learned) { [decoder] kana, context in
       guard !Task.isCancelled else { return nil }
       return try? decoder?.convert(kana, context: context)
+    }
+    if settings.completion, !Task.isCancelled, let first = result.choices.first {
+      result.completion = completion.predict(first.surface)
     }
     return result
   }

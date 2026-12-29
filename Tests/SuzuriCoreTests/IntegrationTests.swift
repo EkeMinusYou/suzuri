@@ -107,3 +107,25 @@ func spacing(_ pair: (String, String)) throws {
   try "bad".write(to: url, atomically: true, encoding: .utf8)
   #expect(throws: ConfigurationError.self) { try Settings(folder: dir, app: "my.app") }
 }
+
+@Test func completionIsolation() async throws {
+  let rules = try Rules("")
+  var e = Editor(rules: rules)
+  let pipeline = Pipeline(weights: nil)
+  e.feed("おせわに")
+  let job = try #require(e.request)
+  let response = await pipeline.predict(job, settings: Settings(rules: rules))
+  e.receive(response, for: job)
+  #expect(e.suggestion == "なっております。")
+  var accepted = e
+  _ = accepted.act(.tab)
+  #expect(accepted.marked == "お世話になっております。")
+  _ = accepted.act(.backspace)
+  #expect(accepted.marked == "お世話になっております")
+  guard case .commit(let event) = e.act(.enter).first else {
+    Issue.record("commit")
+    return
+  }
+  #expect(event.text == "お世話に" && event.parts.surface == "お世話に")
+  #expect(e.context == "お世話に")
+}

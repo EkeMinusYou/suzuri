@@ -7,6 +7,7 @@ let package = Package(
   products: [.library(name: "SuzuriCore", targets: ["SuzuriCore"])],
   targets: [
     .target(name: "SuzuriZenz"),
+    .executableTarget(name: "evaluate", dependencies: ["SuzuriCore", "SuzuriHistory"]),
     .executableTarget(name: "zenzbench", dependencies: ["SuzuriZenz"]),
     .target(name: "SuzuriCore"),
     .systemLibrary(name: "CZstd", pkgConfig: "libzstd", providers: [.brew(["zstd"])]),
