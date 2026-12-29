@@ -1,0 +1,13 @@
+# Swift 推論の照合
+
+Miwa-Keita [zenz-v3.5-xsmall-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf/tree/3f1dd14ab8e172e9be09ed02b9772678b9b5705a) の ggml-model-Q8_0.gguf（CC BY-SA 4.0、無変更）を別途用意する。SHA-256 は `47267b1158ef284d6b1229afd96c66ac6e1c520c41f73219792c49c9381df64b`。全バイトを照合してテンソル配置も固定する。GGUF は出力用の別テンソルを含まず、入力埋め込みを共有する。
+
+[参照版](https://github.com/azooKey/llama.cpp/commit/1d50055985c521dde0d784f042b8fbc5fcd6958e) を GGML_METAL=OFF でビルドし、Tools/reference.cpp を include と ggml/include、libllama に対してコンパイルする。引数は重みとプロンプト。文脈があれば U+EE02 と直近の文脈を先頭に付け、U+EE00、カタカナ読み、U+EE01 を連結する。BOS なし、EOS 3。CPU 1 スレッド、1 トークンずつ投入する。一括投入では「ハシ」の先頭 logit が参照版だけでも 15.482 → 13.669 に変わる。
+
+```sh
+export SUZURI_MODEL="$PWD/.build/model.gguf" VECLIB_MAXIMUM_THREADS=1
+nice -n 10 swift test -c release -j 2 --filter serialReference
+/usr/bin/time -l nice -n 10 .build/release/zenzbench "$SUZURI_MODEL"
+```
+
+ZenzTests.swift に全入力 ID と貪欲出力 ID、各時点の最大 logit を固定。ID は完全一致、量子化・積和の丸めを含む最大 logit の絶対差は 0.2 未満とする。全語彙の誤差保証ではない。arm64、Swift 6.4.4 の初回測定は読み込み 75.5 ms、3 文を順に 10 周して p50 14.6 ms、p95 19.8 ms、最大 RSS 125 MB。モデルの取得は起動処理に含めない。

@@ -1,0 +1,185 @@
+import Accelerate
+import Foundation
+
+private func norm(_ x: Vector) -> Vector {
+  let s = 1 / sqrt(vDSP.sumOfSquares(x) / Float(x.count) + 1e-6)
+  return vDSP.multiply(s, x)
+}
+private func softmax(_ x: Vector) -> Vector {
+  let m = x.max()!
+  let y = x.map { expf($0 - m) }
+  return vDSP.multiply(1 / vDSP.sum(y), y)
+}
+private func sigmoid(_ x: Float) -> Float { 1 / (1 + expf(-x)) }
+
+private struct KV {
+  var keys = [Vector](), values = [Vector]()
+  mutating func attention(_ q: Vector, _ k: Vector, _ v: Vector) -> Vector {
+    let pos = keys.count
+    func rotate(_ x: Vector) -> Vector {
+      var y = x
+      for j in stride(from: 0, to: 32, by: 2) {
+        let a = Float(pos) * powf(10000, -Float(j) / 32)
+        let c = cosf(a)
+        let s = sinf(a)
+        for i in stride(from: j, to: x.count, by: 32) {
+          y[i] = x[i] * c - x[i + 1] * s
+          y[i + 1] = x[i] * s + x[i + 1] * c
+        }
+      }
+      return y
+    }
+    let query = rotate(q)
+    keys.append(rotate(k).map { Float(Float16($0)) })
+    values.append(v.map { Float(Float16($0)) })
+    var result = Vector(repeating: 0, count: 256)
+    for h in 0..<8 {
+      let qi = h * 32
+      let ki = h / 4 * 32
+      let weights = softmax(
+        keys.map { key in
+          var dot: Float = 0
+          for i in 0..<32 { dot += query[qi + i] * key[ki + i] }
+          return dot / sqrtf(32)
+        })
+      for t in weights.indices {
+        for j in 0..<32 { result[qi + j] += weights[t] * values[t][ki + j] }
+      }
+    }
+    return result
+  }
+}
+
+public final class Decoder {
+  private let model: Model
+  private var cache = Array(repeating: KV(), count: 8)
+  private var prefix = [Int]()
+  public init(url: URL) throws { model = try Model(url) }
+  public func tokens(_ text: String) throws -> [Int] { try model.tokenize(text) }
+
+  private func retrieve() -> Vector {
+    func at(_ lag: Int) -> UInt32 {
+      lag < prefix.count ? UInt32(prefix[prefix.count - 1 - lag]) : 6000
+    }
+    func marker(_ lag: Int) -> Bool { at(lag) == 203 && at(lag + 1) == 120 && at(lag + 2) == 172 }
+    var skip = marker(0)
+    var hash = (at(skip ? 3 : 0) + 1) &* 0x9e37_79b1
+    let salts: [UInt32] = [0x85eb_ca77, 0xc2b2_ae3d, 0x27d4_eb2f]
+    return model.data.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
+      var result = Vector()
+      for (i, (start, width, rows)) in model.tables.enumerated() {
+        skip = skip || marker(i + 1)
+        hash ^= (at(i + (skip ? 4 : 1)) + 1) &* salts[i]
+        let mixed = (hash ^ (hash >> 16)) &* 0x7feb_352d
+        let slot = Int(mixed ^ (mixed >> 15)) & (rows - 1)
+        for j in 0..<width {
+          result.append(
+            Float(p.load(fromByteOffset: start + 2 * (slot * width + j), as: Float16.self)))
+        }
+      }
+      return result
+    }
+  }
+
+  private func forward(_ id: Int, output: Bool) -> Vector {
+    prefix.append(id)
+    let embedding = model.tensors["token_embd"]!
+    var streams = Array(repeating: embedding.row(id), count: 4).flatMap { $0 }
+    for layer in 0..<8 {
+      func weight(_ key: String) -> Matrix { model.tensors["blk.\(layer)." + key]! }
+      for stage in ["attn", "ffn"] {
+        let router = "hc_" + stage + "_router"
+        let gates = vDSP.add(weight(router)(norm(streams)), weight(router + ".bias").values)
+        let read = softmax(Array(gates.prefix(4)))
+        var x = Vector(repeating: 0, count: 256)
+        for i in 0..<4 {
+          for j in 0..<256 { x[j] += read[i] * streams[i * 256 + j] }
+        }
+        if layer == 1 && stage == "attn" {
+          let r = retrieve()
+          let score =
+            vDSP.dot(norm(weight("engram_query")(x)), norm(weight("engram_key")(r))) / sqrtf(32)
+          x = vDSP.add(x, vDSP.multiply(2 * sigmoid(score), weight("engram_value")(r)))
+        }
+        x = vDSP.multiply(norm(x), weight(stage + "_norm").values)
+        let delta: Vector
+        if stage == "attn" {
+          let a = cache[layer].attention(
+            weight("attn_q")(x), weight("attn_k")(x), weight("attn_v")(x))
+          delta = weight("attn_output")(a)
+        } else {
+          let moe = [3, 5, 7].contains(layer)
+          let suffix = moe ? "_exps" : ""
+          let expert = moe ? Int(vDSP.indexOfMaximum(weight("ffn_gate_inp")(x)).0) : 0
+          let gate = weight("ffn_gate" + suffix)(x, expert: expert)
+          let up = weight("ffn_up" + suffix)(x, expert: expert)
+          delta = weight("ffn_down" + suffix)(
+            vDSP.multiply(up, gate.map { $0 * sigmoid($0) }), expert: expert)
+        }
+        for i in 0..<4 {
+          let scale = 2 * sigmoid(gates[4 + i])
+          for j in 0..<256 { streams[256 * i + j] += scale * delta[j] }
+        }
+      }
+    }
+    if !output { return [] }
+    var mean = Vector(repeating: 0, count: 256)
+    for i in streams.indices { mean[i % 256] += streams[i] * 0.25 }
+    return embedding(vDSP.multiply(norm(mean), model.tensors["output_norm"]!.values))
+  }
+
+  public func decode(_ prompt: [Int], trace: ((Int, Float) -> Void)? = nil) throws -> String {
+    guard !prompt.isEmpty, prompt.count < 256, prompt.allSatisfy({ (0..<6000).contains($0) }) else {
+      throw ModelError.overflow
+    }
+    let shared = zip(prefix, prompt.dropLast()).prefix(while: ==).count
+    for i in cache.indices {
+      cache[i].keys.removeLast(prefix.count - shared)
+      cache[i].values.removeLast(prefix.count - shared)
+    }
+    prefix.removeLast(prefix.count - shared)
+    for token in prompt.dropFirst(shared).dropLast() {
+      try Task.checkCancellation()
+      _ = forward(token, output: false)
+    }
+    var id = prompt.last!
+    var raw = [UInt8]()
+    while prefix.count < 255 {
+      try Task.checkCancellation()
+      let scores = forward(id, output: true)
+      id = Int(vDSP.indexOfMaximum(scores).0)
+      trace?(id, scores[id])
+      if id == 3 {
+        guard let text = String(bytes: raw, encoding: .utf8), !text.isEmpty else {
+          throw ModelError.incomplete
+        }
+        return text
+      }
+      guard id >= 4 else { throw ModelError.incomplete }
+      raw += model.bytes[id]
+    }
+    throw ModelError.incomplete
+  }
+
+  public func convert(_ reading: String, context: String = "") throws -> String {
+    let kana = reading.applyingTransform(.hiraganaToKatakana, reverse: false) ?? reading
+    let body = try tokens("\u{ee00}" + kana + "\u{ee01}")
+    if body.count > 120 {
+      guard reading.count > 1 else { throw ModelError.overflow }
+      let half = reading.count / 2
+      let cut =
+        reading.prefix(half).lastIndex(where: { "、。！？ ".contains($0) }).map {
+          reading.distance(from: reading.startIndex, to: $0) + 1
+        } ?? half
+      let first = try convert(String(reading.prefix(cut)), context: context)
+      return try first + convert(String(reading.dropFirst(cut)), context: first)
+    }
+    var left = String(context.suffix(40))
+    while !left.isEmpty {
+      let pre = try tokens("\u{ee02}" + left)
+      if pre.count + body.count + max(32, body.count) <= 255 { return try decode(pre + body) }
+      left.removeFirst()
+    }
+    return try decode(body)
+  }
+}
