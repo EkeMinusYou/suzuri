@@ -335,3 +335,30 @@ func kanaTailsSurviveDictionaryFallbackAndEarlySpace() async throws {
     }
   }
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SUZURI_MODEL"] != nil))
+func repeatedSpellingDoesNotHideIndependentReadings() async throws {
+  let env = ProcessInfo.processInfo.environment
+  let model = try #require(env["SUZURI_MODEL"])
+  let pipeline = Pipeline(
+    weights: URL(fileURLWithPath: model),
+    terms: env["SUZURI_TERMS"].map { URL(fileURLWithPath: $0) })
+  let rules = try Rules("re,れ\n-,ー\nru,る\ngn,がん\ngz,がん")
+  let config = Settings(rules: rules)
+  for (context, keys) in [
+    ("", "re-rugn"), ("レールガン", "re-rugz"),
+    ("前回はレールガンでした。とある科学の", "れーるがん"),
+  ] {
+    var e = Editor(rules: rules)
+    e.feed(context + ":" + keys)
+    let job = try #require(e.request)
+    #expect(job.context == context)
+    e.receive(await pipeline.predict(job, settings: config, preview: true), for: job)
+    _ = e.act(.space)
+    let menu = try #require(e.request)
+    e.receive(await pipeline.predict(menu, settings: config), for: menu, openingMenu: true)
+    #expect(e.candidates.first == "レールガン")
+    #expect(e.candidates.prefix(Editor.pageSize).contains("超電磁砲"))
+    #expect(e.candidates.filter { $0 == "超電磁砲" }.count == 1)
+  }
+}

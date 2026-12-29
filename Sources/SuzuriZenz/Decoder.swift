@@ -271,6 +271,15 @@ public final class Decoder {
     return Dictionary(uniqueKeysWithValues: top.map { ($0.key, $0.value) })
   }
 
+  /// Generate independent proposals without disturbing the contextual KV state.
+  package func standaloneCandidates(_ reading: String) throws -> [String] {
+    let saved = (cache, prefix, promptLength, branchScores)
+    defer { (cache, prefix, promptLength, branchScores) = saved }
+    let generated = try beam(reading: reading, context: "")
+    return generated.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+      .map(\.key)
+  }
+
   /// Score complete spellings including EOS. Share the reading and left context
   /// across branches, and bound extra forward passes for interactive typing.
   package func scores(_ words: [String], reading: String, context: String) throws -> [String: Float]

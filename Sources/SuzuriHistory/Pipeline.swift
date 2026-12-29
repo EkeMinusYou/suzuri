@@ -107,8 +107,23 @@ public actor Pipeline {
         scored = true
         return clauses.rank(words, reading: kana, context: context) {
           let generated = (try? decoder.beam(reading: kana, context: context)) ?? [:]
-          let ranked = (try? decoder.scores(words, reading: kana, context: context)) ?? [:]
-          return ranked.merging(generated, uniquingKeysWith: max)
+          // The surrounding text may suppress other valid spellings entirely.
+          // Use the reading alone for recall, but compare scores in one context.
+          var candidates = words
+          var extra = [String]()
+          if !context.isEmpty, job.okuri == nil, !Task.isCancelled {
+            let independent = (try? decoder.standaloneCandidates(kana)) ?? []
+            extra = independent.filter {
+              generated[$0] == nil && !$0.contains(where: { $0.isASCII })
+            }
+            candidates =
+              [words[0]] + extra.filter { $0 != words[0] }
+              + words.dropFirst().filter { !extra.contains($0) }
+          }
+          let ranked = (try? decoder.scores(candidates, reading: kana, context: context)) ?? [:]
+          var scores = ranked.merging(generated, uniquingKeysWith: max)
+          for word in extra where scores[word] == nil { scores[word] = -.greatestFiniteMagnitude }
+          return scores
         }
       },
       model: { [decoder] kana, context in
