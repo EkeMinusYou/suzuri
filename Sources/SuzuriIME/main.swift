@@ -87,7 +87,11 @@ private final class Preview {
 @MainActor
 @objc(SuzuriInputController)
 final class Controller: IMKInputController, @unchecked Sendable {
-  private var editor = Editor(rules: try! Rules(""))
+  private let draft = DraftState(Editor(rules: try! Rules("")))
+  private var editor: Editor {
+    get { draft.editor }
+    set { draft.editor = newValue }
+  }
   private var settings = Settings(rules: try! Rules(""))
   private var work: PredictionWork?
   private var pendingSave: Task<Void, Never>?
@@ -139,22 +143,36 @@ final class Controller: IMKInputController, @unchecked Sendable {
       work?.cancel()
       work = nil
     }
-    guard let delivery = InputBridge.prepare(effects, editor: &editor, prior: prior, to: input)
+    guard
+      let delivery = draft.prepare({ snapshot in
+        InputBridge.prepare(effects, editor: &snapshot, prior: prior, to: input)
+      })
     else { return false }
+    let revision = draft.revision
     save(effects)
     let handled = delivery.send(editor)
+    guard revision == draft.revision else { return handled }
+    let current = editor.hasMarkedText ? DraftOwner(input) : nil
+    guard revision == draft.revision else { return handled }
+    owner = current
     preview.show(editor, input, error: error)
-    owner = editor.hasMarkedText ? DraftOwner(input) : nil
+    guard revision == draft.revision else { return handled }
     if handled, let request = editor.request, let owner {
       let pending = PendingUpdate(request: request, owner: owner)
       predictionFor(request).deliver = { [weak self] response in
-        guard let self, let target = self.client() else { return }
+        guard let self else { return }
         self.work = nil
-        guard let update = pending.prepare(response, editor: &self.editor, to: target) else {
-          return
-        }
+        guard let target = self.client(),
+          let update = self.draft.prepare({ snapshot in
+            pending.prepare(response, editor: &snapshot, to: target)
+          })
+        else { return }
+        let revision = self.draft.revision
         _ = update.send(self.editor)
-        self.owner = DraftOwner(target)
+        guard revision == self.draft.revision else { return }
+        let current = DraftOwner(target)
+        guard revision == self.draft.revision else { return }
+        self.owner = current
         self.preview.show(self.editor, target, error: self.error)
       }
     }
@@ -225,7 +243,9 @@ final class Controller: IMKInputController, @unchecked Sendable {
       if let target = (source as? IMKTextInput) ?? client(), owner?.status(in: target) != .ended {
         let effects = editor.blur()
         save(effects)
-        let delivery = InputBridge.prepare(effects, editor: &editor, to: target)
+        let delivery = draft.prepare { snapshot in
+          InputBridge.prepare(effects, editor: &snapshot, to: target)
+        }
         _ = delivery?.send(editor)
       }
       abandon()

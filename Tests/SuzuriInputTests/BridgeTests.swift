@@ -32,7 +32,13 @@ private final class Document: NSObject, IMKTextInput {
     calls.append("mark")
   }
   func markedRange() -> NSRange { marked }
-  func selectedRange() -> NSRange { selection }
+  var onSelectionQuery: (() -> Void)?
+  func selectedRange() -> NSRange {
+    let callback = onSelectionQuery
+    onSelectionQuery = nil
+    callback?()
+    return selection
+  }
   func attributedSubstring(from range: NSRange) -> NSAttributedString? {
     guard readable, NSMaxRange(range) <= body.length else { return nil }
     return body.attributedSubstring(from: range)
@@ -326,4 +332,20 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   _ = h.editor.type("a")
   let changed = try #require(h.editor.request)
   #expect(!work.matches(changed))
+}
+
+@MainActor @Test func nestedKeyDuringSelectionQuerySupersedesLiveConversion() throws {
+  var h = try Harness()
+  h.type(":kyp")
+  let state = DraftState(h.editor)
+  let request = try #require(state.editor.request)
+  let pending = PendingUpdate(request: request, owner: DraftOwner(h.doc))
+  h.doc.onSelectionQuery = { _ = state.editor.type("h") }
+  let result = Response([request.pieces.merged("今日")])
+  let delivery = state.prepare { snapshot in
+    pending.prepare(result, editor: &snapshot, to: h.doc)
+  }
+  #expect(delivery == nil)
+  #expect(state.editor.raw == "kyph" && !state.editor.isCurrent(request))
+  #expect(h.doc.body.string == "▽きょう")
 }

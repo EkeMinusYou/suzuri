@@ -47,6 +47,24 @@ public struct InputKey {
   }
 }
 
+/// IMK can dispatch a new key while a range query waits for the client.
+/// Never hold a mutable borrow of the live editor across that round trip.
+@MainActor
+package final class DraftState {
+  package private(set) var revision: UInt64 = 0
+  package var editor: Editor { didSet { revision &+= 1 } }
+  package init(_ editor: Editor) { self.editor = editor }
+
+  package func prepare(_ operation: (inout Editor) -> InputBridge?) -> InputBridge? {
+    let initial = revision
+    var snapshot = editor
+    let delivery = operation(&snapshot)
+    guard initial == revision else { return nil }
+    editor = snapshot
+    return delivery
+  }
+}
+
 @MainActor
 public struct InputBridge {
   private var client: Client
