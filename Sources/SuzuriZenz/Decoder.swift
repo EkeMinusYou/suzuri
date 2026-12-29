@@ -54,6 +54,8 @@ public final class Decoder {
   private let model: Model
   private var cache = Array(repeating: KV(), count: 8)
   private var prefix = [Int]()
+  private var branchScores = [Vector]()
+  private var promptLength = 0
   public init(url: URL) throws { model = try Model(url) }
   public func tokens(_ text: String) throws -> [Int] { try model.tokenize(text) }
 
@@ -132,12 +134,10 @@ public final class Decoder {
     guard !prompt.isEmpty, prompt.count < 256, prompt.allSatisfy({ (0..<6000).contains($0) }) else {
       throw ModelError.overflow
     }
+    branchScores.removeAll(keepingCapacity: true)
+    promptLength = prompt.count
     let shared = zip(prefix, prompt.dropLast()).prefix(while: ==).count
-    for i in cache.indices {
-      cache[i].keys.removeLast(prefix.count - shared)
-      cache[i].values.removeLast(prefix.count - shared)
-    }
-    prefix.removeLast(prefix.count - shared)
+    rewind(to: shared)
     for token in prompt.dropFirst(shared).dropLast() {
       try Task.checkCancellation()
       _ = forward(token, output: false)
@@ -147,6 +147,7 @@ public final class Decoder {
     while prefix.count < 255 {
       try Task.checkCancellation()
       let scores = forward(id, output: true)
+      if branchScores.count < 17 { branchScores.append(scores) }
       id = Int(vDSP.indexOfMaximum(scores).0)
       trace?(id, scores[id])
       if id == 3 {
@@ -174,12 +175,72 @@ public final class Decoder {
       let first = try convert(String(reading.prefix(cut)), context: context)
       return try first + convert(String(reading.dropFirst(cut)), context: first)
     }
+    return try decode(prompt(body, context: context))
+  }
+
+  private func rewind(to shared: Int) {
+    for i in cache.indices {
+      cache[i].keys.removeLast(prefix.count - shared)
+      cache[i].values.removeLast(prefix.count - shared)
+    }
+    prefix.removeLast(prefix.count - shared)
+  }
+
+  private func prompt(_ body: [Int], context: String) throws -> [Int] {
     var left = String(context.suffix(40))
     while !left.isEmpty {
       let pre = try tokens("\u{ee02}" + left)
-      if pre.count + body.count + max(32, body.count) <= 255 { return try decode(pre + body) }
+      if pre.count + body.count + max(32, body.count) <= 255 { return pre + body }
       left.removeFirst()
     }
-    return try decode(body)
+    return body
+  }
+
+  /// Score complete spellings including EOS. Share the reading and left context
+  /// across branches, and bound extra forward passes for interactive typing.
+  package func scores(_ words: [String], reading: String, context: String) throws -> [String: Float]
+  {
+    guard words.count > 1, reading.count <= 16 else { return [:] }
+    let kana = reading.applyingTransform(.hiraganaToKatakana, reverse: false) ?? reading
+    let body = try tokens("\u{ee00}" + kana + "\u{ee01}")
+    let input = try prompt(body, context: context)
+    guard input.count <= 230, input.count == promptLength, prefix.starts(with: input),
+      !branchScores.isEmpty
+    else { return [:] }
+    var budget = 16
+    var candidates = [(String, [Int])]()
+    for word in words.prefix(8) {
+      guard word.count <= 20 else { break }
+      let ids = try tokens(word)
+      guard !ids.isEmpty, ids.count <= budget else { break }
+      candidates.append((word, ids))
+      budget -= ids.count
+    }
+    guard candidates.count > 1 else { return [:] }
+    // Visit the branch nearest the greedy output first. A matching prefix
+    // retains both its attention state and next-token distribution.
+    var result = [String: Float]()
+    while !candidates.isEmpty {
+      try Task.checkCancellation()
+      let shared = candidates.map {
+        zip(prefix.dropFirst(input.count), $0.1).prefix(while: ==).count
+      }
+      let length = shared.max()!
+      let (word, ids) = candidates.remove(at: shared.firstIndex(of: length)!)
+      rewind(to: input.count + length)
+      branchScores.removeLast(branchScores.count - length - 1)
+      for token in ids.dropFirst(length) {
+        try Task.checkCancellation()
+        branchScores.append(forward(token, output: true))
+      }
+      var score: Float = 0
+      for (logits, id) in zip(branchScores, ids + [3]) {
+        let m = vDSP.maximum(logits)
+        let sum = vDSP.sum(vForce.exp(vDSP.add(-m, logits)))
+        score += logits[id] - m - logf(sum)
+      }
+      result[word] = score
+    }
+    return result
   }
 }

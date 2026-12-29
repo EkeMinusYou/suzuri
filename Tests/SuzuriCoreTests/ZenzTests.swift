@@ -38,3 +38,16 @@ func serialReference() throws {
     for (a, b) in zip(values, scores) { #expect(abs(a - b) < 0.2) }
   }
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SUZURI_MODEL"] != nil))
+func contextChangesDictionaryScores() throws {
+  let path = try #require(ProcessInfo.processInfo.environment["SUZURI_MODEL"])
+  let decoder = try Decoder(url: URL(fileURLWithPath: path))
+  for (context, best) in [("川にかかる", "橋"), ("食事に使う", "箸")] {
+    _ = try decoder.convert("はし", context: context)
+    let scores = try decoder.scores(["橋", "箸", "端"], reading: "はし", context: context)
+    #expect(scores.count == 3)
+    #expect(scores.max(by: { $0.value < $1.value })?.key == best)
+    #expect(try decoder.convert("はし", context: context) == best)
+  }
+}

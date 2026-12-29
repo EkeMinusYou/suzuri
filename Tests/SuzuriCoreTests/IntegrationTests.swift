@@ -248,3 +248,34 @@ func questionMenuBeforePrediction() async throws {
     #expect(e.candidates.contains(expected))
   }
 }
+
+@Test(
+  .enabled(
+    if: ProcessInfo.processInfo.environment["SUZURI_MODEL"] != nil
+      && ProcessInfo.processInfo.environment["SUZURI_TERMS"] != nil))
+func contextualMenuBeforeAndAfterSpace() async throws {
+  let env = ProcessInfo.processInfo.environment
+  let pipeline = Pipeline(
+    weights: env["SUZURI_MODEL"].map { URL(fileURLWithPath: $0) },
+    terms: env["SUZURI_TERMS"].map { URL(fileURLWithPath: $0) })
+  let rules = try Rules("cho,ちょ\n;,っ\nto,と\no,お\nta,た\nme,め\nsi,し\nch,ちゅう\nka,か\nku,く")
+  let config = Settings(rules: rules)
+  var early = Editor(rules: rules)
+  early.feed("cho;to:otamesich")
+  var live = early
+  let draft = try #require(live.request)
+  let response = await pipeline.predict(draft, settings: config)
+  live.receive(response, for: draft)
+  _ = live.act(.space)
+  _ = early.act(.space)
+  let menu = try #require(early.request)
+  early.receive(await pipeline.predict(menu, settings: config), for: menu, openingMenu: true)
+  #expect(early.candidates.first == "お試し中")
+  #expect(early.candidates == live.candidates)
+  var okuri = Editor(rules: rules)
+  okuri.feed(":ka:ku")
+  let job = try #require(okuri.request)
+  okuri.receive(await pipeline.predict(job, settings: config), for: job, openingMenu: true)
+  #expect(okuri.candidates.prefix(2) == ["書く", "描く"])
+  #expect(!okuri.candidates.contains("角"))
+}
