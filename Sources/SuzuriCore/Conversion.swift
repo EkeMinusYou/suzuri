@@ -109,6 +109,25 @@ public struct Converter: Sendable {
     _ job: Request, learned: [Variant] = [], model: (String, String) -> String? = { _, _ in nil }
   ) -> Response {
     let parts = job.pieces
+    if let okuri = job.okuri {
+      let exact = (words[okuri.key] ?? []).map { $0 + okuri.suffix }
+      let fallback = (words[job.reading] ?? []).filter { $0.hasSuffix(okuri.suffix) }
+      let dictionary = exact.isEmpty ? fallback : exact
+      var values = learned.compactMap { $0.restore(parts)?.surface }.filter {
+        $0.hasSuffix(okuri.suffix) && (dictionary.isEmpty || dictionary.contains($0))
+      }
+      values += (preferences[okuri.key] ?? []).map { $0 + okuri.suffix }
+      if let prediction = model(job.reading, job.context), prediction.hasSuffix(okuri.suffix),
+        prediction.count > okuri.suffix.count, !prediction.contains(where: { $0.isASCII }),
+        dictionary.isEmpty || dictionary.contains(prediction)
+      {
+        values.append(prediction)
+      }
+      values += dictionary
+      values.append(job.reading)
+      var seen = Set<String>()
+      return Response(values.filter { seen.insert($0).inserted }.map { parts.merged($0) })
+    }
     var preferred = [Piece]()
     var alternatives = [[Piece]]()
     var pending = [Piece]()

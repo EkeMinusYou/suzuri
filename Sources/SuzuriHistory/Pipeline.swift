@@ -72,12 +72,17 @@ public actor Pipeline {
     var converter = Converter()
     try? store?.refreshEpoch()
     let reading = job.reading
-    lexicon?.add(reading, to: &converter.words)
+    if let okuri = job.okuri {
+      converter.words[okuri.key] = lexicon?.find(okuri.key) ?? []
+    } else {
+      lexicon?.add(reading, to: &converter.words)
+    }
     let scope = job.contextID
     let learned = (try? store?.variants(reading, app: job.app, contextID: scope)) ?? []
     if let store {
       let chars = Array(reading.suffix(64))
       var queries = Set([reading])
+      if let okuri = job.okuri { queries.insert(okuri.key) }
       for i in chars.indices {
         var key = ""
         for c in chars[i...].prefix(16) {

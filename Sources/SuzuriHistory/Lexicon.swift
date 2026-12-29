@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import SuzuriCore
 
 final class Lexicon {
   private let db: OpaquePointer
@@ -21,17 +22,7 @@ final class Lexicon {
     sqlite3_finalize(lookup)
     sqlite3_close(db)
   }
-  private static let consonants: [Character: String] = {
-    var result = [Character: String]()
-    for (initial, row) in [
-      "k": "かきくけこ", "s": "さしすせそ", "t": "たちつてと", "n": "なにぬねの", "h": "はひふへほ", "m": "まみむめも",
-      "y": "やゆよ", "r": "らりるれろ", "w": "わ", "g": "がぎぐげご", "b": "ばびぶべぼ", "d": "だぢづでど", "z": "ざじずぜぞ",
-    ] {
-      for c in row { result[c] = initial }
-    }
-    return result
-  }()
-  private func find(_ key: String) -> [String] {
+  func find(_ key: String) -> [String] {
     defer { sqlite3_reset(lookup) }
     guard
       sqlite3_bind_text(lookup, 1, key, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
@@ -58,7 +49,7 @@ final class Lexicon {
     }
     if let exact = findNote(reading, word) { return exact }
     // Match the same one-kana inflection used by add(_:to:).
-    guard let last = reading.last, word.last == last, let initial = Self.consonants[last]
+    guard let last = reading.last, word.last == last, let initial = Okuri.initial[last]
     else { return nil }
     return findNote(String(reading.dropLast()) + initial, String(word.dropLast()))
   }
@@ -74,7 +65,7 @@ final class Lexicon {
         key.append(c)
         guard visited.insert(key).inserted else { continue }
         var candidates = find(key)
-        if !stem.isEmpty, let initial = Self.consonants[c] {
+        if !stem.isEmpty, let initial = Okuri.initial[c] {
           candidates += find(stem + initial).prefix(12).map { $0 + String(c) }
         }
         if !candidates.isEmpty {

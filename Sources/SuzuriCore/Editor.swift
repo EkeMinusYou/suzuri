@@ -15,6 +15,7 @@ private func suffixID(_ text: String) -> String {
 
 public struct Request: Sendable {
   package var contextID: String { suffixID(context) }
+  package let okuri: Okuri?
   public let rules: Rules
   public let session: UUID
   public let generation: Int
@@ -71,6 +72,7 @@ public struct Editor: Sendable {
   public var rules: Rules
   public var conversionKey: Character = ":"
   public private(set) var converting = false
+  private var okuriStart: Int?
   private var readingOnly = false
   private var plain: Bool { !converting && !abbrev && !direct }
   package var hasMarkedText: Bool { active || converting || abbrev }
@@ -137,6 +139,11 @@ public struct Editor: Sendable {
   public var marked: String { render(pieces).text }
   public var utf16Selection: NSRange { presentation.selection }
   package var presentation: (text: String, selection: NSRange) {
+    if let start = okuriStart, !selecting {
+      let stem = segments.prefix { $0.range.upperBound <= start }.reading
+      let text = "▽" + stem + "*" + segments.drop { $0.range.upperBound <= start }.reading
+      return (text, NSRange(location: text.utf16.count, length: 0))
+    }
     let layout = render(pieces)
     let end = layout.positions[menu?.target.upperBound ?? cursor] ?? layout.text.count
     let start = menu.flatMap { layout.positions[$0.target.lowerBound] } ?? end
@@ -159,9 +166,12 @@ public struct Editor: Sendable {
     guard converting, active, menu?.needsPrediction != false, !abbrev, !direct, script == nil else {
       return nil
     }
+    let pieces = parsed()
+    let okuri = splitOkuri(pieces)
+    if okuriStart != nil && okuri == nil { return nil }
     return Request(
-      rules: rules, session: session, generation: generation,
-      pieces: parsed(),
+      okuri: okuri, rules: rules, session: session, generation: generation,
+      pieces: pieces,
       raw: strokes.map(\.char),
       context: context, app: app)
   }
@@ -211,7 +221,21 @@ public struct Editor: Sendable {
     if let first = valid.first { segments = first }
     suggestion = cursor == strokes.count ? result.completion : ""
   }
+  private func splitOkuri(_ parts: [Piece]) -> Okuri? {
+    guard let start = okuriStart else { return nil }
+    return Okuri(
+      stem: parts.prefix { $0.range.upperBound <= start }.reading,
+      suffix: parts.drop { $0.range.upperBound <= start }.reading)
+  }
   private func parsed() -> [Piece] {
+    if let start = okuriStart {
+      var stem = rules.parse(strokes, 0..<start)
+      if stem.last?.reading == "n" {
+        stem[stem.count - 1].reading = "ん"
+        stem[stem.count - 1].text = "ん"
+      }
+      return stem + rules.parse(strokes, start..<strokes.count)
+    }
     var start = 0
     var result = [Piece]()
     for p in locked.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) {
@@ -291,6 +315,7 @@ public struct Editor: Sendable {
   private mutating func clear() {
     session = UUID()
     converting = false
+    okuriStart = nil
     readingOnly = false
     strokes = []
     cursor = 0
@@ -375,7 +400,28 @@ public struct Editor: Sendable {
   }
   mutating func insert(_ ch: Character) -> [Effect] {
     if direct { return [.pass] }
-    if ch == conversionKey && !abbrev {
+    if ch == conversionKey && !abbrev && !completesRule(ch) {
+      if converting && !selecting && active && cursor == strokes.count && locked.isEmpty {
+        if okuriStart != nil { return [] }
+        let parts = parsed()
+        var start = cursor
+        if parts.last?.reading != "n" {
+          for p in parts.reversed() where p.range.upperBound == start {
+            guard p.reading.allSatisfy({ $0.isASCII && $0.isLetter }) else { break }
+            start = p.range.lowerBound
+          }
+        }
+        let stem = parts.prefix { $0.range.upperBound <= start }.reading
+        if !stem.isEmpty && stem.allSatisfy({ ("ぁ"..."ゖ").contains($0) || $0 == "ー" })
+          || (stem.hasSuffix("n") && stem.dropLast().allSatisfy({ ("ぁ"..."ゖ").contains($0) }))
+        {
+          okuriStart = start
+          segments = parsed()
+          choices = []
+          invalidate()
+          return []
+        }
+      }
       if converting && !active {
         clear()
         return verbatim(String(ch))
@@ -396,11 +442,16 @@ public struct Editor: Sendable {
       if let tail, "。！？".contains(tail), !")!?.".contains(ch) { effects = commit() }
     }
     edit(cursor..<cursor, [Stroke(char: ch, literal: abbrev)])
+    if okuriStart != nil {
+      segments = parsed()
+      if splitOkuri(segments) != nil { effects += act(.space) }
+    }
     if plain { effects += flushKana() }
     return effects
   }
   private mutating func accept() {
     guard let menu else { return }
+    okuriStart = nil
     segments = menu.preview
     locked = []
     for var p in menu.preview {
@@ -417,6 +468,10 @@ public struct Editor: Sendable {
     var result = [parts]
     if whole { result += choices }
     let range = parts.first!.range.lowerBound..<parts.last!.range.upperBound
+    if whole && okuriStart != nil {
+      var seen = Set<String>()
+      return (result + [parsed()]).filter { seen.insert($0.surface).inserted }
+    }
     let kana = rules.parse(strokes, range)
     if strokes[range].contains(where: { $0.literal }) {
       result.append(kana)
@@ -473,6 +528,20 @@ public struct Editor: Sendable {
       after: slice(range.upperBound..<strokes.count), originalSelection: m.originalSelection)
   }
   public mutating func act(_ action: Action) -> [Effect] {
+    if let start = okuriStart, !selecting {
+      switch action {
+      case .backspace where start == cursor, .cancel:
+        okuriStart = nil
+        edit(start..<cursor, [])
+        return []
+      case .space where start == cursor:
+        okuriStart = nil
+        segments = parsed()
+      case .backspace, .enter, .direct: break
+      default:
+        if splitOkuri(segments) == nil { return [] }
+      }
+    }
     if action == .abbrev {
       let effects = plain || selecting ? commit() : []
       direct = false
@@ -586,7 +655,9 @@ public struct Editor: Sendable {
           clear()
           return [.restoreSelection(text)]
         }
+        okuriStart = nil
         segments = parsed()
+        choices = []
         readingOnly = true
         menu = nil
         invalidate()
@@ -622,6 +693,7 @@ public struct Editor: Sendable {
       return []
     }
     if selecting && [.left, .right, .shorten, .extend].contains(action) {
+      okuriStart = nil
       moveMenu(action)
       return []
     }

@@ -18,17 +18,23 @@ let pipeline = Pipeline(
   weights: ProcessInfo.processInfo.environment["SUZURI_MODEL"].map { URL(fileURLWithPath: $0) },
   terms: ProcessInfo.processInfo.environment["SUZURI_TERMS"].map { URL(fileURLWithPath: $0) })
 for key in args.dropFirst(2) {
-  let events: [Effect]
+  var events: [Effect] = []
   if key.first == "<", key.last == ">",
     let action = Action(rawValue: String(key.dropFirst().dropLast()))
   {
     events = editor.act(action)
   } else {
-    events = key.flatMap { editor.type($0) }
+    for ch in key {
+      events += editor.type(ch)
+      if editor.selecting, let request = editor.request {
+        let result = await pipeline.predict(request, settings: Settings(rules: rules))
+        editor.receive(result, for: request, openingMenu: true)
+      }
+    }
   }
   if let request = editor.request {
     let result = await pipeline.predict(request, settings: Settings(rules: rules))
-    editor.receive(result, for: request)
+    editor.receive(result, for: request, openingMenu: editor.selecting)
   }
   print(editor.raw, editor.marked, editor.caret, editor.candidates, events)
 }

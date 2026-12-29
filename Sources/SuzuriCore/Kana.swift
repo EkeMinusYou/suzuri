@@ -110,7 +110,7 @@ public struct Piece: Sendable, Equatable {
   }
 }
 
-extension Array where Element == Piece {
+extension BidirectionalCollection where Element == Piece {
   public var surface: String { map(\.text).joined() }
   public var reading: String { map(\.reading).joined() }
   public func merged(_ text: String) -> [Piece] {

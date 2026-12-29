@@ -23,7 +23,8 @@ package final class PredictionWork {
   }
 
   package func matches(_ next: Request) -> Bool {
-    request.session == next.session && request.raw == next.raw && request.pieces == next.pieces
+    request.session == next.session && request.okuri == next.okuri && request.raw == next.raw
+      && request.pieces == next.pieces
       && request.context == next.context && request.app == next.app
   }
 
