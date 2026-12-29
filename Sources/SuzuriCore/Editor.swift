@@ -6,6 +6,7 @@ public enum Action: String, Sendable, CaseIterable {
 }
 
 public struct Request: Sendable {
+  public let rules: Rules
   public let session: UUID
   public let generation: Int
   public let pieces: [Piece]
@@ -15,6 +16,8 @@ public struct Request: Sendable {
   public var reading: String { pieces.reading }
 }
 public struct Response: Sendable {
+  public var exceptions = Set<Int>()
+  public var dictionary = [String: [String]]()
   public var choices: [[Piece]]
   public var completion: String
   public init(_ choices: [[Piece]], completion: String = "") {
@@ -90,7 +93,8 @@ public struct Editor: Sendable {
   public var request: Request? {
     guard active, !selecting, !abbrev, !direct else { return nil }
     return Request(
-      session: session, generation: generation, pieces: parsed(), raw: strokes.map(\.char),
+      rules: rules, session: session, generation: generation, pieces: parsed(),
+      raw: strokes.map(\.char),
       context: context, app: app)
   }
   public mutating func receive(_ result: Response, for job: Request) {
@@ -103,6 +107,8 @@ public struct Editor: Sendable {
       }
       return start == strokes.count && job.pieces.filter(\.fixed).allSatisfy { parts.contains($0) }
     }
+    exceptions.formUnion(result.exceptions)
+    if !result.dictionary.isEmpty { dictionary = result.dictionary }
     choices = valid
     if let first = valid.first { segments = first }
     suggestion = cursor == strokes.count ? result.completion : ""
@@ -171,6 +177,15 @@ public struct Editor: Sendable {
     clear()
     return [.commit(event)]
   }
+  public mutating func reconvert(_ selected: String) {
+    guard !active else { return }
+    let reading =
+      dictionary.keys.sorted().first { dictionary[$0]?.contains(selected) == true }
+      ?? (selected.applyingTransform(.hiraganaToKatakana, reverse: true) ?? selected)
+    edit(0..<0, reading.map { Stroke(char: $0, literal: false) })
+    segments = parsed().merged(selected)
+    _ = act(.space)
+  }
   public mutating func blur() -> [Effect] {
     let events = commit()
     previous = nil
@@ -196,8 +211,8 @@ public struct Editor: Sendable {
   private mutating func accept() {
     guard let menu else { return }
     segments = menu.preview
-    locked.removeAll { $0.range.overlaps(menu.target) }
-    for var p in menu.options[menu.index] {
+    locked = []
+    for var p in menu.preview {
       p.fixed = true
       locked.append(p)
     }
@@ -295,6 +310,11 @@ public struct Editor: Sendable {
     }
     if action == .tab {
       guard !suggestion.isEmpty else { return [.pass] }
+      locked = segments.map {
+        var p = $0
+        p.fixed = true
+        return p
+      }
       edit(cursor..<cursor, suggestion.map { Stroke(char: $0, literal: true) })
       return []
     }

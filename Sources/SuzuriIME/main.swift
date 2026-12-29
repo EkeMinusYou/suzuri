@@ -1,6 +1,6 @@
 @preconcurrency import InputMethodKit
 import SuzuriCore
-import SuzuriZenz
+import SuzuriHistory
 
 private let noRange = NSRange(location: NSNotFound, length: 0)
 private struct Client: TextClient {
@@ -13,23 +13,9 @@ private struct Client: TextClient {
   }
 }
 
-private actor Runtime {
-  static let shared = Runtime()
-  private var model: Decoder?
-  private var loaded = false
-  func predict(_ job: Request) -> Response {
-    if !loaded {
-      loaded = true
-      if let url = Bundle.main.url(forResource: "model", withExtension: "gguf") {
-        model = try? Decoder(url: url)
-      }
-    }
-    guard let text = try? model?.convert(job.reading, context: job.context) else {
-      return Response([])
-    }
-    return Response([job.pieces.merged(text)])
-  }
-}
+private let pipeline = Pipeline(
+  weights: Bundle.main.url(forResource: "model", withExtension: "gguf"),
+  database: Pipeline.developmentDatabase)
 
 @MainActor
 private final class Preview {
@@ -77,6 +63,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
   private var editor = Editor(rules: try! Rules(""))
   private var settings = Settings(rules: try! Rules(""))
   private var work: Task<Void, Never>?
+  private var pendingSave: Task<Void, Never>?
   private var focused = false
   private lazy var preview = Preview()
   private var error: String?
@@ -96,15 +83,51 @@ final class Controller: IMKInputController, @unchecked Sendable {
     editor.autoCommit = settings.autoCommit
     editor.spacing = settings.spacing
   }
+  private func save(_ events: [Effect]) {
+    guard !events.isEmpty else { return }
+    let enabled = settings.learning
+    let previous = pendingSave
+    pendingSave = Task {
+      await previous?.value
+      await pipeline.save(events, enabled: enabled)
+    }
+  }
   private func update(_ input: IMKTextInput, _ effects: [Effect]) -> Bool {
     work?.cancel()
     var client = Client(input: input)
+    for event in effects {
+      if case .undo(_, let text) = event {
+        let selection = input.selectedRange()
+        let length = text.utf16.count
+        guard selection.length == 0, selection.location != NSNotFound, selection.location >= length
+        else {
+          _ = editor.act(.cancel)
+          return false
+        }
+        let r = NSRange(location: selection.location - length, length: length)
+        guard input.attributedSubstring(from: r)?.string == text else {
+          _ = editor.act(.cancel)
+          return false
+        }
+        client.replacement = r
+      }
+      if case .reconvert = event {
+        let r = input.selectedRange()
+        guard r.location != NSNotFound, r.length > 0, r.length <= 256,
+          let selected = input.attributedSubstring(from: r)?.string, !selected.isEmpty
+        else { return false }
+        editor.reconvert(selected)
+        client.replacement = r
+      }
+    }
+    save(effects)
     let handled = editor.deliver(effects, to: &client)
     preview.show(editor, input, error: error)
     if handled, settings.live, let request = editor.request {
+      let config = settings
       work = Task { [weak self] in
         do { try await Task.sleep(for: .milliseconds(24)) } catch { return }
-        let response = await Runtime.shared.predict(request)
+        let response = await pipeline.predict(request, settings: config)
         guard !Task.isCancelled, let self, let target = self.client() else { return }
         self.editor.receive(response, for: request)
         var output = Client(input: target)
@@ -155,6 +178,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
     MainActor.assumeIsolated {
       work?.cancel()
       let effects = editor.blur()
+      save(effects)
       if let target = (source as? IMKTextInput) ?? client() {
         var output = Client(input: target)
         editor.deliver(effects, to: &output)

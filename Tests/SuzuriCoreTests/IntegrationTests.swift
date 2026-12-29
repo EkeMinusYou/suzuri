@@ -1,0 +1,109 @@
+import Foundation
+import Testing
+
+@testable import SuzuriCore
+@testable import SuzuriHistory
+
+@Test(arguments: [
+  ("SwiftでIMEを作る", "Swift で IME を作る"), ("今日はSwift", "今日は Swift"), ("使うのはSwift。", "使うのは Swift。"),
+  ("「Swift」を使う", "「Swift」を使う"), ("macOSのInputMethodKit", "macOS の InputMethodKit"),
+  ("生成AIで書く", "生成AI で書く"),
+  ("Webサイトを見る", "Webサイトを見る"), ("今日は3時に起きた", "今日は3時に起きた"), ("2026年12月29日", "2026年12月29日"),
+  ("容量は128GBです", "容量は128GBです"), ("Swift（言語）", "Swift（言語）"),
+  ("詳細はhttps://example.comを参照", "詳細は https://example.com を参照"), ("Swift UIを試す", "Swift UI を試す"),
+])
+func spacing(_ pair: (String, String)) throws {
+  let part = Piece(range: 0..<pair.0.count, reading: pair.0, text: pair.0)
+  #expect(Layout([part], spacing: true, exceptions: []).text == pair.1)
+}
+
+@Test func mixedAndCommands() throws {
+  let rules = try Rules("de,で\nsu,す\nru,る\ncd,ちぇん\ncp,ちょう")
+  for (raw, app, result) in [
+    ("githubdepushsuru", "", "GitHub で push する"), ("cp", "", "ちょう"),
+    ("cp", "com.apple.Terminal", "cp"), ("cd", "", "ちぇん"), ("cd", "com.apple.Terminal", "cd"),
+  ] {
+    var e = Editor(rules: rules, app: app)
+    e.feed(raw)
+    let job = try #require(e.request)
+    e.receive(Converter().predict(job), for: job)
+    #expect(e.marked == result)
+    _ = e.act(.space)
+    #expect(e.candidates.contains(raw))
+  }
+}
+
+@Test func correction() throws {
+  var e = try editor()
+  e.feed("kyphaameds")
+  let job = try #require(e.request)
+  e.receive(Converter().predict(job), for: job)
+  #expect(e.marked == "今日は雨です")
+  _ = e.act(.space)
+  _ = e.act(.right)
+  _ = e.act(.right)
+  #expect(e.candidates.contains("飴"))
+  _ = e.act(.next)
+  #expect(e.marked == "今日は飴です")
+  _ = e.act(.cancel)
+  #expect(e.marked == "今日は雨です")
+  _ = e.act(.space)
+  _ = e.act(.next)
+  _ = e.act(.enter)
+  e.feed("q")
+  #expect(e.marked == "今日は飴ですん")
+}
+
+@Test func compression() throws {
+  let data = Data(repeating: 34, count: 2000)
+  let packed = try Block.pack(data)
+  #expect(packed.count < data.count)
+  #expect(try Block.unpack(packed) == data)
+  #expect(throws: Failure.self) { try Block.unpack(Data([2]) + packed) }
+  #expect(throws: Failure.self) { try Block.unpack(Data(packed.dropLast())) }
+}
+
+@Test func persistence() throws {
+  let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: url) }
+  let db = try Store(url: url)
+  try db.importSKK(";; okuri-nasi\nきょう /京;capital/凶/")
+  var e = try editor()
+  e.feed("kyp")
+  let job = try #require(e.request)
+  e.receive(Converter().predict(job), for: job)
+  guard case .commit(let event) = e.commit().first else {
+    Issue.record("commit")
+    return
+  }
+  try db.record(event, enabled: false)
+  #expect(try db.variants("きょう", app: "").count == 2)
+  try db.record(event)
+  let reopened = try Store(url: url)
+  #expect(try reopened.variants("きょう", app: "").first?.words == ["今日"])
+  try reopened.undo(event.id)
+  #expect(try db.variants("きょう", app: "").count == 2)
+  try db.record(event)
+  try reopened.reset()
+  try db.record(event)
+  #expect(try reopened.variants("きょう", app: "").map(\.words) == [["京"], ["凶"]])
+}
+
+@Test func config() throws {
+  let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  try "spacing = false\n[app.\"my.app\"]\nlearning = false\ndirect = true".write(
+    to: dir.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+  let url = dir.appendingPathComponent("keybindings.toml")
+  try "[composing]\nctrl-w = \"backspace\"".write(to: url, atomically: true, encoding: .utf8)
+  let settings = try Settings(folder: dir, app: "my.app")
+  #expect(!settings.spacing && !settings.learning && settings.direct)
+  #expect(try Settings(folder: dir, app: "other").learning)
+  var e = try editor()
+  e.feed("kyp")
+  _ = e.key("ctrl-w", character: nil, settings: settings)
+  #expect(e.raw == "ky")
+  try "bad".write(to: url, atomically: true, encoding: .utf8)
+  #expect(throws: ConfigurationError.self) { try Settings(folder: dir, app: "my.app") }
+}
