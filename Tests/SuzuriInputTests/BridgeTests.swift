@@ -371,3 +371,20 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   #expect(choice.attribute(.backgroundColor, at: 1, effectiveRange: nil) == nil)
   #expect(h.doc.selection == NSRange(location: choice.length, length: 0))
 }
+
+@MainActor @Test func backspaceExitsEmptyAbbrevWithoutDeletingSurroundingText() throws {
+  var h = try Harness()
+  h.type("ha/A")
+  h.key("", code: 51)
+  #expect(h.editor.abbrev && h.doc.body.string == "は▽")
+  let handled = h.key("", code: 51)
+  #expect(handled && !h.editor.abbrev && h.doc.body.string == "は" && h.doc.marked == missing)
+  h.type("ha")
+  #expect(h.doc.body.string == "はは")
+  h.type(":kyp/AB")
+  for _ in 0..<3 { h.key("", code: 51) }
+  #expect(!h.editor.abbrev && h.editor.converting && h.editor.raw == "kyp")
+  #expect(h.doc.body.string == "はは▽きょう")
+  h.type("ha")
+  #expect(h.editor.request?.reading == "きょうは")
+}

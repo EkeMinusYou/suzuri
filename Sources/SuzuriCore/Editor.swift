@@ -83,7 +83,8 @@ public struct Editor: Sendable {
   public var spacing = true
   public var dictionary = [String: [String]]()
   public private(set) var direct = false
-  public private(set) var abbrev = false
+  private var beforeAbbrev: (strokes: [Stroke], direct: Bool, script: Action?)?
+  public var abbrev: Bool { beforeAbbrev != nil }
   public private(set) var cursor = 0
   public private(set) var suggestion = ""
   public private(set) var context = ""
@@ -324,7 +325,7 @@ public struct Editor: Sendable {
     choices = []
     exceptions = []
     menu = nil
-    abbrev = false
+    beforeAbbrev = nil
     manual = false
     invalidate()
   }
@@ -542,11 +543,21 @@ public struct Editor: Sendable {
         if splitOkuri(segments) == nil { return [] }
       }
     }
+    if let prior = beforeAbbrev, action == .backspace || action == .cancel,
+      strokes == prior.strokes || !active
+    {
+      beforeAbbrev = nil
+      direct = prior.direct
+      script = prior.script
+      invalidate()
+      return hasMarkedText ? [] : [.clear]
+    }
     if action == .abbrev {
+      guard !abbrev else { return [] }
       let effects = plain || selecting ? commit() : []
+      beforeAbbrev = (strokes, direct, script)
       direct = false
       script = nil
-      abbrev = true
       invalidate()
       return effects
     }
@@ -559,7 +570,7 @@ public struct Editor: Sendable {
       if abbrev && !converting { return commit() }
       script = nil
       direct = false
-      abbrev = false
+      beforeAbbrev = nil
       invalidate()
       return []
     }
@@ -587,7 +598,7 @@ public struct Editor: Sendable {
       case .commit, .acceptCandidate: return commit()
       case .finishAbbreviation:
         if !converting { return commit() }
-        abbrev = false
+        beforeAbbrev = nil
         invalidate()
       }
       return []

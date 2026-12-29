@@ -64,3 +64,19 @@ func allReferenceRulesWorkInPlainInput() throws {
     #expect(output + e.marked == reading, "Input: \(keys)")
   }
 }
+
+@Test func deletingAbbrevMarkerRestoresPreviousMode() throws {
+  var e = Editor(rules: try Rules("ha,は"), direct: true)
+  _ = e.act(.abbrev)
+  _ = e.act(.backspace)
+  #expect(e.direct && !e.abbrev)
+  _ = e.act(.japanese)
+  _ = e.act(.kana)
+  _ = e.act(.abbrev)
+  _ = e.act(.backspace)
+  guard case .verbatim(let text) = e.feed("ha").first else {
+    Issue.record("Missing kana")
+    return
+  }
+  #expect(text == "ハ")
+}
