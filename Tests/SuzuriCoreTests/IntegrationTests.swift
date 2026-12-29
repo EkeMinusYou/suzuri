@@ -234,3 +234,30 @@ func spacing(_ pair: (String, String)) throws {
     #expect(e.marked == expected)
   }
 }
+
+@Test(
+  .enabled(
+    if: ProcessInfo.processInfo.environment["SUZURI_MODEL"] != nil
+      && ProcessInfo.processInfo.environment["SUZURI_RULES"] != nil))
+func questionMenuBeforePrediction() async throws {
+  let env = ProcessInfo.processInfo.environment
+  let path = try #require(env["SUZURI_RULES"])
+  let rules = try Rules(String(contentsOfFile: path, encoding: .utf8))
+  let model = try #require(env["SUZURI_MODEL"])
+  let pipeline = Pipeline(
+    weights: URL(fileURLWithPath: model),
+    terms: env["SUZURI_TERMS"].map { URL(fileURLWithPath: $0) })
+  for (input, expected) in [
+    ("hdjanq?", "変じゃない？"),
+    ("Enterでかいぎょうするのってhdjanq?", "Enter で改行するのって変じゃない？"),
+  ] {
+    var e = Editor(rules: rules)
+    e.feed(input)
+    _ = e.act(.space)
+    let before = e.candidates
+    let request = try #require(e.request)
+    e.receive(await pipeline.predict(request, settings: Settings(rules: rules)), for: request)
+    #expect(e.candidates.starts(with: before))
+    #expect(e.candidates.contains(expected))
+  }
+}

@@ -273,3 +273,34 @@ func referenceAZIKReadings() throws {
   e.feed("qnf")
   #expect(e.request?.reading == "んぬ")
 }
+
+@Test func earlyMenuKeepsNegativeEndingsInKana() throws {
+  let rules = try Rules("hd,へん\nja,じゃ\nnq,ない\nkn,かん\nsa,さ\nre,れ")
+  for (keys, target) in [("hdjanq?", "変じゃない？"), ("hdknsarenq", "変換されない")] {
+    var e = Editor(rules: rules)
+    e.dictionary = ["へんじゃ": ["編者"], "かんさ": ["監査"], "され": ["去れ"]]
+    e.feed(keys)
+    _ = e.act(.space)
+    #expect(e.candidates.prefix(8).contains(target))
+  }
+}
+
+@Test func earlyMenuAppendsFreshPredictionsWithoutMovingSelection() throws {
+  var e = try editor()
+  e.feed("kyphaameds?")
+  let previous = try #require(e.request)
+  _ = e.act(.space)
+  _ = e.act(.next)
+  let frozen = e.candidates
+  let selected = e.marked
+  let job = try #require(e.request)
+  let response = Response([job.pieces.merged("きょうは雨です？"), job.pieces.merged("今日は雨です？")])
+  e.receive(response, for: previous)
+  #expect(e.candidates == frozen)
+  e.receive(response, for: job)
+  #expect(e.candidates == frozen + ["きょうは雨です？"])
+  #expect(e.selected == 1 && e.marked == selected && e.request == nil)
+  _ = e.act(.cancel)
+  e.receive(response, for: job)
+  #expect(e.candidates.isEmpty && e.marked == "きょうはあめです？")
+}

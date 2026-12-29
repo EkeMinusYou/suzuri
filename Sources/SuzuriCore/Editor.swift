@@ -61,6 +61,7 @@ private struct Menu: Sendable {
   var before: [Piece] = []
   var after: [Piece] = []
   var originalSelection: String?
+  var needsPrediction = false
   var preview: [Piece] { before + options[index] + after }
 }
 
@@ -117,14 +118,17 @@ public struct Editor: Sendable {
     return result.positions[pos] ?? result.text.count
   }
   public var request: Request? {
-    guard active, !selecting, !abbrev, !direct, script == nil else { return nil }
+    guard active, menu?.needsPrediction != false, !abbrev, !direct, script == nil else {
+      return nil
+    }
     return Request(
       rules: rules, session: session, generation: generation, pieces: parsed(),
       raw: strokes.map(\.char),
       context: context, app: app)
   }
   public func isCurrent(_ job: Request) -> Bool {
-    job.session == session && job.generation == generation && !selecting && active && !abbrev
+    job.session == session && job.generation == generation && menu?.needsPrediction != false
+      && active && !abbrev
       && !direct && script == nil
   }
   public mutating func receive(_ result: Response, for job: Request) {
@@ -140,6 +144,17 @@ public struct Editor: Sendable {
         start = p.range.upperBound
       }
       return start == strokes.count && next == nil
+    }
+    if var pending = menu {
+      // An early Space starts its own request. Only append new options so
+      // navigation and the visible composition stay exactly where they are.
+      var seen = Set(pending.options.map { $0.surface })
+      for option in valid where seen.insert(option.surface).inserted {
+        pending.options.append(option)
+      }
+      pending.needsPrediction = false
+      menu = pending
+      return
     }
     exceptions.formUnion(result.exceptions)
     if !result.dictionary.isEmpty { dictionary = result.dictionary }
@@ -260,6 +275,7 @@ public struct Editor: Sendable {
     segments = parsed().merged(selected)
     _ = act(.space)
     menu?.originalSelection = selected
+    menu?.needsPrediction = false
   }
   public mutating func blur() -> [Effect] {
     let events = commit()
@@ -484,7 +500,7 @@ public struct Editor: Sendable {
         m.index = (m.index + (action == .previous ? -1 : 1) + m.options.count) % m.options.count
         menu = m
       } else if action == .space {
-        // Freeze a local list even if the background prediction has not arrived yet.
+        let needsPrediction = choices.isEmpty && request != nil
         if choices.isEmpty, strokes.count <= 128, let job = request {
           var converter = Converter()
           converter.words.merge(dictionary) { _, current in current }
@@ -493,7 +509,7 @@ public struct Editor: Sendable {
         }
         menu = Menu(
           original: segments, target: 0..<strokes.count, options: options(segments, whole: true),
-          whole: true)
+          whole: true, needsPrediction: needsPrediction)
       } else {
         return commit() + [.pass]
       }

@@ -44,7 +44,7 @@ public struct Converter: Sendable {
   public var words: [String: [String]] = [
     "きょう": ["今日", "京"], "あめ": ["雨", "飴"], "きょうは": ["今日は"], "あした": ["明日"], "はれ": ["晴れ"],
     "いしゃ": ["医者"], "はいしゃ": ["歯医者", "敗者"], "いく": ["行く"], "はし": ["橋", "箸", "端"],
-    "かみ": ["紙", "髪", "神"],
+    "かみ": ["紙", "髪", "神"], "へん": ["変", "辺", "編"],
     "つくる": ["作る", "創る"], "つかう": ["使う"], "みる": ["見る"], "かく": ["書く", "描く"], "おせわに": ["お世話に"],
     "にほんご": ["日本語"], "へんかん": ["変換"], "げんご": ["言語"], "せいせい": ["生成"], "さいと": ["サイト"],
   ]
@@ -84,7 +84,7 @@ public struct Converter: Sendable {
           guard c.isASCII && c.isLetter else { break }
           token.append(c)
           let lower = token.lowercased()
-          let known = english.contains(lower)
+          let known = english.contains(lower) || token == "Enter"
           guard known || command || (englishLookup != nil && token.count >= 5) else { continue }
           let commandWord =
             command && i == range.lowerBound && i + token.count == range.upperBound
@@ -153,11 +153,19 @@ public struct Converter: Sendable {
           "です", "ます", "する", "した", "いる", "ある", "から", "まで", "ので", "こと", "ない", "なる", "だけ", "れる", "てる",
           "でした", "ました",
         ].contains(key)
-        let options = key.count == 1 || grammatical ? [] : words[key] ?? []
-        if j > i && options.isEmpty { continue }
+        // Keep a kana path for multi-part endings even when a dictionary
+        // noun spans the stem and the start of the auxiliary.
+        let ending = ["じゃない", "じゃなかった", "ではない", "ではなかった", "されない", "されなかった", "される", "された"].contains(
+          key)
+        let options = key.count == 1 || grammatical || ending ? [] : words[key] ?? []
+        if j > i && options.isEmpty && !ending { continue }
         let src = Array(parts[i...j])
         for (path, score) in best {
-          if i == j { paths[j + 1].append((path + src, score)) }
+          if ending {
+            paths[j + 1].append((path + src, score + key.count * 6 - 5))
+          } else if i == j {
+            paths[j + 1].append((path + src, score))
+          }
           for (rank, value) in options.prefix(5).enumerated() {
             paths[j + 1].append((path + src.merged(value), score + key.count * 6 - 5 - rank))
           }
