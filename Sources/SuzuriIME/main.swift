@@ -61,7 +61,7 @@ private final class Preview {
     window.contentView = panel
   }
   func show(_ editor: Editor, _ input: IMKTextInput, error: String? = nil) {
-    let message = error ?? editor.suggestion
+    let message = error ?? (editor.abbrev ? "ABC" : editor.suggestion)
     guard editor.selecting || !message.isEmpty else {
       hide()
       return
