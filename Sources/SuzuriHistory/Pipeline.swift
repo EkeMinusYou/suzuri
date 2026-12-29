@@ -3,9 +3,6 @@ import SuzuriCore
 import SuzuriZenz
 
 public actor Pipeline {
-  public static let systemWords = URL(fileURLWithPath: "/usr/share/dict/words")
-  private let englishURL: URL?
-  private var english: EnglishLexicon?
   private var lexicon: Lexicon?
   private let terms: URL?
   private var clauses = ClauseCache()
@@ -16,8 +13,7 @@ public actor Pipeline {
   private var loaded = false
   private let completion = Completion()
   private var imported = ""
-  public init(weights: URL?, database: URL? = nil, terms: URL? = nil, englishURL: URL? = nil) {
-    self.englishURL = englishURL
+  public init(weights: URL?, database: URL? = nil, terms: URL? = nil) {
     self.terms = terms
     self.weights = weights
     self.database = database
@@ -60,7 +56,6 @@ public actor Pipeline {
     open()
     if !loaded {
       loaded = true
-      if let englishURL { english = EnglishLexicon(englishURL) }
       if lexicon == nil, let terms { lexicon = Lexicon(terms) }
       if let weights { decoder = try? Decoder(url: weights) }
     }
@@ -75,26 +70,8 @@ public actor Pipeline {
     }
     guard !Task.isCancelled else { return Response([]) }
     var converter = Converter()
-    if let english { converter.englishLookup = { english.contains($0) } }
     try? store?.refreshEpoch()
-    if job.automaticEnglish, let store {
-      let raw = Array(job.raw.suffix(64))
-      var probes = Set<String>()
-      for i in raw.indices {
-        var token = ""
-        for ch in raw[i...].prefix(40) {
-          guard ch.isASCII && ch.isLetter else { break }
-          token.append(ch)
-          if token.count >= 4 { probes.insert("english/" + token.lowercased()) }
-        }
-      }
-      for (key, choices) in (try? store.matches(probes, app: job.app)) ?? [:] {
-        let token = String(key.dropFirst(8))
-        converter.english.insert(token)
-        converter.casing[token] = choices.first
-      }
-    }
-    let reading = converter.reading(job)
+    let reading = job.reading
     lexicon?.add(reading, to: &converter.words)
     let scope = job.contextID
     let learned = (try? store?.variants(reading, app: job.app, contextID: scope)) ?? []

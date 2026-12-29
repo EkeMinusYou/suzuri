@@ -50,12 +50,14 @@ func referenceAnnotations() throws {
 
 @Test func kanaAnnotationUsesTheWholeReading() throws {
   var e = Editor(rules: try Rules("ha,は\nsi,し"))
-  e.feed("hasi")
+  e.feed(":hasi")
   _ = e.act(.space)
+  let row = try #require(e.candidates.firstIndex(of: "はし"))
+  for _ in 0..<row { _ = e.act(.next) }
   #expect(e.annotationTarget?.text == "はし")
   _ = e.act(.cancel)
   _ = e.act(.cancel)
-  e.feed("/private")
+  e.feed(":/private")
   _ = e.act(.enter)
   _ = e.act(.space)
   #expect(e.annotationTarget == nil)

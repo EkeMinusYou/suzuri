@@ -87,39 +87,37 @@ private struct Harness {
 
 @MainActor @Test func enterSequence() throws {
   var h = try Harness()
-  h.type("kyp")
+  h.type(":kyp")
   h.key(" ", code: 49)
-  h.key(" ", code: 49)
-  #expect(h.doc.body.string == "今日")
+  #expect(h.doc.body.string == "▼今日")
   let accepted = h.key("\r", code: 36)
-  #expect(accepted && h.editor.active && !h.editor.selecting)
+  #expect(accepted && !h.editor.active && !h.editor.selecting)
+  #expect(h.doc.calls.last == "insert")
   h.doc.calls = []
-  if !h.key("\r", code: 36) { h.doc.calls.append("host enter") }
-  #expect(h.doc.calls == ["insert"])
   #expect(h.doc.body.string == "今日" && h.doc.marked == missing)
   let idle = h.key("\r", code: 76)
-  #expect(!idle && h.doc.calls.count == 1)
+  #expect(!idle && h.doc.calls.isEmpty)
 }
 
 @MainActor @Test func undoWithMarkedSuffix() throws {
   var h = try Harness()
-  h.type("/👩‍💻")
+  h.type(":/👩‍💻")
   h.key("\r", code: 36)
-  h.type(".ha")
-  #expect(h.doc.body.string == "👩‍💻。は")
+  h.type(".h")
+  #expect(h.doc.body.string == "👩‍💻。h")
   #expect(h.doc.marked == NSRange(location: 6, length: 1))
   h.doc.readable = false
   let refused = h.key("r", flags: [.control, .shift])
-  #expect(!refused && h.editor.marked == "は" && h.doc.calls.last == "mark")
+  #expect(!refused && h.editor.marked == "h" && h.doc.calls.last == "mark")
   h.doc.readable = true
   let restored = h.key("r", flags: [.control, .shift])
-  #expect(restored && h.doc.marked == NSRange(location: 0, length: 7))
-  #expect(h.doc.body.string == "👩‍💻。は")
+  #expect(restored && h.doc.marked == NSRange(location: 0, length: 8))
+  #expect(h.doc.body.string == "▽👩‍💻。h")
 }
 
 @MainActor @Test func lateDelivery() throws {
   var h = try Harness()
-  h.type("kyp")
+  h.type(":kyp")
   let job = try #require(h.editor.request)
   let pending = PendingUpdate(request: job, owner: DraftOwner(h.doc))
   let result = Response([job.pieces.merged("今日")])
@@ -132,13 +130,13 @@ private struct Harness {
   other.marked = old
   let swapped = pending.prepare(result, editor: &h.editor, to: other)
   #expect(swapped == nil)
-  h.doc.selection = NSRange(location: 4, length: 0)
+  h.doc.selection = NSRange(location: 5, length: 0)
   let moved = pending.prepare(result, editor: &h.editor, to: h.doc)
   #expect(moved == nil && h.editor.marked == "きょう")
-  h.doc.selection = NSRange(location: 3, length: 0)
+  h.doc.selection = NSRange(location: 4, length: 0)
   let current = pending.prepare(result, editor: &h.editor, to: h.doc)
   _ = current?.send(h.editor)
-  #expect(h.doc.body.string == "今日")
+  #expect(h.doc.body.string == "▽今日")
 }
 
 @MainActor @Test func reconversionCancel() throws {
@@ -148,8 +146,9 @@ private struct Harness {
   h.editor.dictionary = ["きょう": ["今日", "京"]]
   h.key("/", flags: .control)
   #expect(h.editor.selecting)
+  #expect(h.doc.body.string == "👩‍💻昨日と▼今日。")
   h.key(" ", code: 49)
-  #expect(h.doc.body.string == "👩‍💻昨日と京。")
+  #expect(h.doc.body.string == "👩‍💻昨日と▼京。")
   h.key("", code: 53)
   #expect(h.doc.body.string == "👩‍💻昨日と今日。")
   #expect(h.doc.marked == missing && !h.editor.active)
@@ -167,7 +166,7 @@ private struct Harness {
   h.type("b")
   #expect(h.doc.body.string == "・a! b")
   let handled = h.key("\r", code: 36)
-  #expect(handled && h.editor.active && !h.editor.abbrev)
+  #expect(handled && !h.editor.active && !h.editor.abbrev)
   let calls = h.doc.calls
   let shortcut = h.key("j", flags: .control)
   let command = h.key("v", flags: .command)
@@ -179,10 +178,10 @@ private struct Harness {
   var h = try Harness()
   let unavailable = DraftOwner(h.doc)
   #expect(unavailable.status(in: h.doc) == .unavailable)
-  h.type("kyp")
+  h.type(":kyp")
   let owner = DraftOwner(h.doc)
   #expect(owner.status(in: h.doc) == .current)
-  h.doc.selection = NSRange(location: 1, length: 3)
+  h.doc.selection = NSRange(location: 1, length: 4)
   #expect(owner.status(in: h.doc) == .outside)
   let other = Document()
   other.marked = h.doc.marked
@@ -193,7 +192,7 @@ private struct Harness {
 
 @MainActor @Test func stableMarkedTextDuringLiveConversion() throws {
   var h = try Harness()
-  h.type("kyp")
+  h.type(":kyp")
   let first = try #require(h.editor.request)
   let pending = PendingUpdate(request: first, owner: DraftOwner(h.doc))
   let result = Response([first.pieces.merged("今日")])
@@ -201,9 +200,9 @@ private struct Harness {
   _ = update?.send(h.editor)
   h.doc.calls = []
   h.type("h")
-  #expect(h.doc.body.string.hasPrefix("今日"))
+  #expect(h.doc.body.string.hasPrefix("▽今日"))
   h.type("a")
-  #expect(h.doc.body.string == "今日は")
+  #expect(h.doc.body.string == "▽今日は")
   let job = try #require(h.editor.request)
   #expect(job.reading == "きょうは" && !job.pieces.contains(where: { $0.fixed }))
   let next = PendingUpdate(request: job, owner: DraftOwner(h.doc))
@@ -213,13 +212,13 @@ private struct Harness {
   #expect(h.doc.calls == ["mark", "mark"])
   #expect(h.editor.suggestion == "晴れ")
   h.key("", code: 123)
-  #expect(h.doc.calls.count == 3 && h.doc.selection.location < 3)
+  #expect(h.doc.calls.count == 3 && h.doc.selection.location < 4)
 }
 
 @MainActor @Test(arguments: [UInt16(36), UInt16(76)])
 func onlyIdleEnterReachesHost(code: UInt16) throws {
   var h = try Harness()
-  h.type("kyp")
+  h.type(":kyp")
   var submissions = 0
   if !h.key("\r", code: code) { submissions += 1 }
   #expect(submissions == 0 && h.doc.body.string == "きょう" && !h.editor.active)

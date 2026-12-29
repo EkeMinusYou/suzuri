@@ -3,9 +3,8 @@ import SuzuriCore
 import Testing
 
 @Test func pendingKanaAndNoAutomaticEnglish() throws {
-  let rules = try Rules("ch,ちゅう\ncho,ちょ\n;,っ\nto,と\ngi,ぎ\nto,と\nz ,　")
+  let rules = try Rules("ch,ちゅう\ncho,ちょ\n;,っ\nto,と\ngi,ぎ\nz ,　")
   var e = Editor(rules: rules)
-  e.conversionKey = ":"
   #expect(e.feed("ch").isEmpty && e.request == nil)
   let output = e.feed("o;toz ").compactMap { effect -> String? in
     guard case .verbatim(let text) = effect else { return nil }
@@ -14,15 +13,14 @@ import Testing
   #expect(output == "ちょっと　" && !e.active)
   e.feed(":gito")
   let job = try #require(e.request)
-  #expect(Converter().reading(job) == "ぎと")
+  #expect(job.reading == "ぎと")
   #expect(e.marked == "ぎと")
 }
 
 @Test func manualConversionWithinScope() throws {
   var e = try editor()
   e.live = false
-  e.conversionKey = ":"
-  e.feed(":kyp")
+  e.feed("kyp")
   let job = try #require(e.request)
   e.receive(Converter().predict(job), for: job)
   #expect(e.marked == "きょう")

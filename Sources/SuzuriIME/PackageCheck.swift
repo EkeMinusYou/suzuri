@@ -21,7 +21,7 @@ enum PackageCheck: Error {
     defer { try? FileManager.default.removeItem(at: url) }
     let store = try Store(url: url)
     var editor = Editor(rules: rules, app: "self-check")
-    for c in "動作確認" { _ = editor.type(c) }
+    for c in ":動作確認" { _ = editor.type(c) }
     guard case .commit(let event) = editor.commit().first else { throw PackageCheck.history }
     try store.record(event)
     let reading = event.parts.reading

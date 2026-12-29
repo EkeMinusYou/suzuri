@@ -3,7 +3,7 @@ import SuzuriCore
 import Testing
 
 func editor() throws -> Editor {
-  try Editor(
+  var e = try Editor(
     rules: Rules(
       """
       # ignored
@@ -22,6 +22,8 @@ func editor() throws -> Editor {
       a,あ
       me,め
       """))
+  _ = e.type(":")
+  return e
 }
 extension Editor {
   @discardableResult mutating func feed(_ text: String) -> [Effect] { text.flatMap { type($0) } }
@@ -99,22 +101,20 @@ private struct Fake: TextClient {
   e.feed("/👩‍💻")
   let end = e.act(.enter)
   #expect(e.deliver(end, to: &client))
-  #expect(client.calls == ["mark 👩‍💻 5"])
+  #expect(client.calls == ["mark ▽👩‍💻 6"])
   _ = e.act(.space)
   let accept = e.act(.enter)
   #expect(e.deliver(accept, to: &client))
-  let commit = e.act(.enter)
-  #expect(e.deliver(commit, to: &client))
   #expect(client.calls.last == "insert 👩‍💻")
   let idle = e.act(.enter)
   if !e.deliver(idle, to: &client) { client.calls.append("enter") }
-  #expect(client.calls == ["mark 👩‍💻 5", "mark 👩‍💻 5", "insert 👩‍💻", "enter"])
+  #expect(client.calls == ["mark ▽👩‍💻 6", "insert 👩‍💻", "enter"])
 }
 
 @Test func modesAndManualOnly() throws {
   var e = try editor()
-  _ = e.act(.kana)
   e.feed("kyp")
+  _ = e.act(.kana)
   #expect(e.marked == "キョウ")
   _ = e.act(.direct)
   #expect(e.direct)
@@ -124,7 +124,7 @@ private struct Fake: TextClient {
   _ = e.act(.enter)
   _ = e.act(.enter)
   e.live = false
-  e.feed("kyp")
+  e.feed(":kyp")
   let job = try #require(e.request)
   e.receive(Converter().predict(job), for: job)
   #expect(e.marked == "きょう")
@@ -135,7 +135,7 @@ private struct Fake: TextClient {
 @Test func undoAutoCommitKeepsFollowingDraft() throws {
   var e = try editor()
   e.feed("kyp.")
-  guard case .commit(let event) = e.feed("ha").first else {
+  guard case .commit(let event) = e.feed("h").first else {
     Issue.record("auto")
     return
   }
@@ -144,9 +144,9 @@ private struct Fake: TextClient {
     return
   }
   #expect(id == event.id && text == "きょう。")
-  #expect(e.raw == "kyp.ha" && e.marked == "きょう。は" && e.context.isEmpty)
+  #expect(e.raw == "kyp.h" && e.marked == "きょう。h" && e.context.isEmpty)
   _ = e.act(.backspace)
-  #expect(e.marked == "きょう。h")
+  #expect(e.marked == "きょう。")
 }
 
 @Test func replayMixedEditing() throws {
@@ -171,7 +171,7 @@ private struct Fake: TextClient {
     let bounds = e.pieces.flatMap { Array($0.range) }
     #expect(bounds == Array(0..<e.raw.count))
     #expect(e.cursor <= e.raw.count && e.cursor >= 0)
-    #expect(NSMaxRange(e.utf16Selection) <= e.marked.utf16.count)
+    #expect(NSMaxRange(e.utf16Selection) <= e.presentation.text.utf16.count)
   }
 }
 
@@ -191,7 +191,7 @@ private struct Fake: TextClient {
   let settings = Settings(rules: rules)
   for raw in ["kz", "zz", "xyz"] {
     var e = Editor(rules: rules)
-    e.feed(raw)
+    e.feed(":" + raw)
     var other = e
     _ = e.key("/", character: "/", settings: settings)
     #expect(e.abbrev && e.raw == raw)
@@ -199,7 +199,7 @@ private struct Fake: TextClient {
     #expect(other.selecting && other.raw == raw)
   }
   var pending = Editor(rules: rules)
-  pending.feed("kzz")
+  pending.feed(":kzz")
   _ = pending.key("/", character: "/", settings: settings)
   #expect(pending.marked == "かん・" && !pending.abbrev)
   pending.feed("z")
@@ -213,7 +213,7 @@ private struct Fake: TextClient {
   _ = e.act(.space)
   #expect(e.marked == "　")
   _ = e.act(.cancel)
-  e.feed("z")
+  e.feed(":z")
   _ = e.act(.explicitSpace)
   _ = e.act(.left)
   _ = e.act(.space)
@@ -229,7 +229,7 @@ private struct Fake: TextClient {
   let rules = try Rules("ch,ちゅう\ncho,ちょ\no,お\n;,っ\nto,と\nxt,しゅつ\nxtsu,っ")
   let settings = Settings(rules: rules)
   var e = Editor(rules: rules)
-  e.feed("ch")
+  e.feed(":ch")
   #expect(e.marked == "ちゅう")
   e.feed("o")
   #expect(e.marked == "ちょ")
@@ -238,7 +238,7 @@ private struct Fake: TextClient {
   for c in "o;to" { _ = e.key(String(c), character: c, settings: settings) }
   #expect(e.raw == "cho;to" && e.marked == "ちょっと")
   _ = e.act(.enter)
-  e.feed("choxtsuto")
+  e.feed(":choxtsuto")
   #expect(e.marked == "ちょっと")
 }
 
@@ -258,6 +258,7 @@ func referenceAZIKReadings() throws {
   #expect(!expected.isEmpty)
   for (keys, reading) in expected {
     var e = Editor(rules: rules)
+    e.feed(":")
     for ch in keys {
       _ = e.key(ch == " " ? "space" : String(ch), character: ch, settings: settings)
     }
@@ -267,13 +268,13 @@ func referenceAZIKReadings() throws {
 
 @Test func disabledRomajiRemainLiteral() throws {
   var e = Editor(rules: try Rules("# nn,ん\n# nu,ぬ\nq,ん\nnf,ぬ"))
-  e.feed("nn")
+  e.feed(":nn")
   #expect(e.request?.reading == "nn")
   _ = e.act(.cancel)
-  e.feed("nu")
+  e.feed(":nu")
   #expect(e.request?.reading == "nu")
   _ = e.act(.cancel)
-  e.feed("qnf")
+  e.feed(":qnf")
   #expect(e.request?.reading == "んぬ")
 }
 
@@ -282,7 +283,7 @@ func referenceAZIKReadings() throws {
   for (keys, target) in [("hdjanq?", "変じゃない？"), ("hdknsarenq", "変換されない")] {
     var e = Editor(rules: rules)
     e.dictionary = ["へんじゃ": ["編者"], "かんさ": ["監査"], "され": ["去れ"]]
-    e.feed(keys)
+    e.feed(":" + keys)
     _ = e.act(.space)
     #expect(e.candidates.prefix(8).contains(target))
   }
@@ -318,7 +319,14 @@ func referenceAZIKReadings() throws {
   for _ in 0..<Editor.pageSize { _ = e.act(.next) }
   #expect(e.marked == "候補10")
   let effects = e.key("2", character: "2", settings: settings)
-  #expect(effects.isEmpty && !e.selecting && e.marked == "候補11")
-  _ = e.key("2", character: "2", settings: settings)
-  #expect(e.raw == "kyp2")
+  guard case .commit(let event) = effects.first else {
+    Issue.record("Missing selection")
+    return
+  }
+  #expect(!e.active && event.text == "候補11")
+  let digit = e.key("2", character: "2", settings: settings)
+  guard case .verbatim("2") = digit.first else {
+    Issue.record("Missing digit")
+    return
+  }
 }

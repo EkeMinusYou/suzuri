@@ -126,7 +126,7 @@ extension Editor {
     if selecting, !settings.disabled.contains(specific), let ch = character,
       name == String(ch), let number = Int(name), chooseRow(number)
     {
-      return converting ? commit() : []
+      return commit()
     }
     if let ch = character { return insert(ch) }
     return [.pass]

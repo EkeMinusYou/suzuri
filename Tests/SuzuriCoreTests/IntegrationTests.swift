@@ -19,17 +19,19 @@ func spacing(_ pair: (String, String)) throws {
 
 @Test func mixedAndCommands() throws {
   let rules = try Rules("de,で\nsu,す\nru,る\ncd,ちぇん\ncp,ちょう")
-  for (raw, app, result) in [
-    ("githubdepushsuru", "", "GitHub で push する"), ("cp", "", "ちょう"),
-    ("cp", "com.apple.Terminal", "cp"), ("cd", "", "ちぇん"), ("cd", "com.apple.Terminal", "cd"),
-  ] {
-    var e = Editor(rules: rules, app: app)
-    e.feed(raw)
-    let job = try #require(e.request)
-    e.receive(Converter().predict(job), for: job)
-    #expect(e.marked == result)
-    _ = e.act(.space)
-    #expect(e.candidates.contains(raw))
+  for app in ["", "com.apple.Terminal"] {
+    for (raw, result) in [("cp", "ちょう"), ("cd", "ちぇん")] {
+      var e = Editor(rules: rules, app: app)
+      e.feed(":" + raw)
+      let job = try #require(e.request)
+      e.receive(Converter().predict(job), for: job)
+      #expect(e.marked == result)
+      _ = e.act(.space)
+      #expect(e.candidates.contains(raw))
+      var literal = Editor(rules: rules, app: app)
+      literal.feed("/" + raw)
+      #expect(literal.marked == raw && literal.request == nil)
+    }
   }
 }
 
@@ -46,12 +48,14 @@ func spacing(_ pair: (String, String)) throws {
   _ = e.act(.next)
   #expect(e.marked == "今日は飴です")
   _ = e.act(.cancel)
-  #expect(e.marked == "今日は雨です")
+  #expect(e.marked == "きょうはあめです")
   _ = e.act(.space)
   _ = e.act(.next)
-  _ = e.act(.enter)
-  e.feed("q")
-  #expect(e.marked == "今日は飴ですん")
+  guard case .commit(let event) = e.feed("q").first else {
+    Issue.record("No commit")
+    return
+  }
+  #expect(event.text == "今日は飴です" && e.context == "今日は飴ですん")
 }
 
 @Test func compression() throws {
@@ -114,7 +118,7 @@ func spacing(_ pair: (String, String)) throws {
   let rules = try Rules("")
   var e = Editor(rules: rules)
   let pipeline = Pipeline(weights: nil)
-  e.feed("おせわに")
+  e.feed(":おせわに")
   let job = try #require(e.request)
   let response = await pipeline.predict(job, settings: Settings(rules: rules))
   e.receive(response, for: job)
@@ -136,9 +140,9 @@ func spacing(_ pair: (String, String)) throws {
   let rules = try Rules("ka,か\ni,い\nmo,も\nno,の\nsu,す\nta,た")
   for (keys, expected) in [("kaimono", "かいもの"), ("suita", "すいた"), ("kaitai", "かいたい")] {
     var e = Editor(rules: rules)
-    e.feed(keys)
+    e.feed(":" + keys)
     let job = try #require(e.request)
-    #expect(Converter().reading(job) == expected)
+    #expect(job.reading == expected)
   }
 }
 
@@ -149,10 +153,9 @@ func spacing(_ pair: (String, String)) throws {
   let rules = try Rules("de,で\nne,ね\nbu,ぶ\nla,ら")
   var e = Editor(rules: rules, app: "test")
   let settings = Settings(rules: rules)
-  e.feed("/Nebula")
+  e.feed(":/Nebula")
   _ = e.act(.enter)
-  await pipeline.save(e.commit(), enabled: true)
-  e.feed("nebulade")
+  e.feed("de")
   let job = try #require(e.request)
   e.receive(await pipeline.predict(job, settings: settings), for: job)
   #expect(e.marked == "Nebula で")
@@ -161,7 +164,9 @@ func spacing(_ pair: (String, String)) throws {
   _ = e.act(.delete)
   #expect(e.marked == "Nebulaで")
   await pipeline.save(e.commit(), enabled: true)
-  e.feed("nebulade")
+  e.feed(":/Nebula")
+  _ = e.act(.enter)
+  e.feed("de")
   let next = try #require(e.request)
   e.receive(await pipeline.predict(next, settings: settings), for: next)
   #expect(e.marked == "Nebulaで")
@@ -170,7 +175,10 @@ func spacing(_ pair: (String, String)) throws {
 @Test func englishParticleBoundary() throws {
   let rules = try Rules("gi,ぎ\ntd,てん\ne,え\nde,で")
   var e = Editor(rules: rules)
-  e.feed("gitdecommit")
+  e.feed(":/git")
+  _ = e.act(.enter)
+  e.feed("de/commit")
+  _ = e.act(.enter)
   let job = try #require(e.request)
   e.receive(Converter().predict(job), for: job)
   #expect(e.marked == "git で commit")
@@ -193,7 +201,7 @@ func spacing(_ pair: (String, String)) throws {
   #expect(e.utf16Selection.length < before.length || e.pieces.first?.reading == "きょう")
   _ = e.act(.extend)
   _ = e.act(.cancel)
-  #expect(e.marked == "今日は雨です")
+  #expect(e.marked == "きょうはあめです")
 }
 
 @Test func personalDictionaryThroughPipeline() async throws {
@@ -207,32 +215,10 @@ func spacing(_ pair: (String, String)) throws {
   var config = Settings(rules: rules)
   config.dictionary = file.path
   var e = Editor(rules: rules)
-  e.feed("すずり")
+  e.feed(":すずり")
   let job = try #require(e.request)
   e.receive(await pipeline.predict(job, settings: config), for: job)
   #expect(e.marked == "硯")
-}
-
-@Test func optionalWordListDoesNotSplitKana() async throws {
-  let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  defer { try? FileManager.default.removeItem(at: file) }
-  try "apple\nbrowser\nDictionary\nkeyboard\nsakura\nsoftware\nzebra".write(
-    to: file, atomically: true, encoding: .utf8)
-  let index = try #require(EnglishLexicon(file))
-  for word in ["apple", "dictionary", "zebra"] { #expect(index.contains(word)) }
-  for word in ["app", "browsers", "zebras"] { #expect(!index.contains(word)) }
-  let pipeline = Pipeline(weights: nil, englishURL: file)
-  let rules = try Rules("sa,さ\nku,く\nra,ら\nde,で\nwo,を")
-  for (raw, expected) in [
-    ("browserde", "browser で"), ("dictionarywo", "dictionary を"), ("sakura", "さくら"),
-    ("Sakura", "Sakura"), ("keyboard", "keyboard"), ("software", "software"),
-  ] {
-    var e = Editor(rules: rules)
-    e.feed(raw)
-    let job = try #require(e.request)
-    e.receive(await pipeline.predict(job, settings: Settings(rules: rules)), for: job)
-    #expect(e.marked == expected)
-  }
 }
 
 @Test(
@@ -249,10 +235,11 @@ func questionMenuBeforePrediction() async throws {
     terms: env["SUZURI_TERMS"].map { URL(fileURLWithPath: $0) })
   for (input, expected) in [
     ("hdjanq?", "変じゃない？"),
-    ("Enterでかいぎょうするのってhdjanq?", "Enter で改行するのって変じゃない？"),
+    ("/Enter|でかいぎょうするのってhdjanq?", "Enter で改行するのって変じゃない？"),
   ] {
     var e = Editor(rules: rules)
-    e.feed(input)
+    e.feed(":")
+    for ch in input { if ch == "|" { _ = e.act(.enter) } else { _ = e.type(ch) } }
     _ = e.act(.space)
     let before = e.candidates
     let request = try #require(e.request)

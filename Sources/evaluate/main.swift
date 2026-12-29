@@ -14,14 +14,14 @@ func evaluate() async throws -> Bool {
   let pipeline = Pipeline(
     weights: URL(fileURLWithPath: CommandLine.arguments[1]),
     database: db,
-    terms: ProcessInfo.processInfo.environment["SUZURI_TERMS"].map { URL(fileURLWithPath: $0) },
-    englishURL: Pipeline.systemWords)
+    terms: ProcessInfo.processInfo.environment["SUZURI_TERMS"].map { URL(fileURLWithPath: $0) })
   let rules = try Rules(String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8))
   let examples = [
     ("", "きょうはあめです", "今日は雨です"), ("", "きょうとではたらく", "京都で働く"), ("", "あしたははれです", "明日は晴れです"),
     ("", "にほんごをにゅうりょくする", "日本語を入力する"), ("", "おせわに", "お世話に"), ("", "かんじにへんかんする", "漢字に変換する"),
     ("川にかかる", "はし", "橋"), ("食事に使う", "はし", "箸"), ("美容院で切った", "かみ", "髪"), ("印刷用の", "かみ", "紙"),
-    ("", "githubdepushsuru", "GitHub で push する"), ("", "swiftdeimewotukuru", "Swift で IME を作る"),
+    ("", "/GitHub|de/push|suru", "GitHub で push する"),
+    ("", "/Swift|de/IME|wotukuru", "Swift で IME を作る"),
     ("", "kyphaameds", "今日は雨です"), ("", "cp", "ちょう"), ("", "cd", "ちぇん"),
   ]
   let additional = [
@@ -36,10 +36,10 @@ func evaluate() async throws -> Bool {
     ("", "だいじょうぶです", "大丈夫です"),
     ("", "おつかれさまです", "お疲れ様です"),
     ("", "kaimono", "買い物"),
-    ("", "pythonwotukau", "Python を使う"),
-    ("", "gitdecommit", "git で commit"),
-    ("", "macosde", "macOS で"),
-    ("", "dockerwougokasu", "Docker を動かす"),
+    ("", "/Python|wotukau", "Python を使う"),
+    ("", "/git|de/commit|", "git で commit"),
+    ("", "/macOS|de", "macOS で"),
+    ("", "/Docker|wougokasu", "Docker を動かす"),
     ("メガネを", "かける", "掛ける"),
     ("エンジンを", "かける", "かける"),
     ("熱いお茶が", "のみたい", "飲みたい"),
@@ -54,7 +54,10 @@ func evaluate() async throws -> Bool {
       var editor = Editor(rules: rules)
       for c in context { _ = editor.type(c) }
       _ = editor.commit()
-      for c in keys { _ = editor.type(c) }
+      _ = editor.type(":")
+      for c in keys {
+        if c == "|" { _ = editor.act(.enter) } else { _ = editor.type(c) }
+      }
       guard let request = editor.request else { continue }
       let response = await pipeline.predict(request, settings: config)
       editor.receive(response, for: request)
@@ -75,6 +78,7 @@ func evaluate() async throws -> Bool {
     var times = [Double]()
     for iteration in 0..<6 {
       var editor = Editor(rules: rules)
+      _ = editor.type(":")
       for c in iteration.isMultiple(of: 2) ? "kyphaameds" : "osewani" {
         let start = Date()
         _ = editor.type(c)
@@ -103,6 +107,7 @@ func evaluate() async throws -> Bool {
 
   for count in [64, 256, 512] {
     var editor = Editor(rules: rules)
+    _ = editor.type(":")
     var sink = Sink()
     for c in String(repeating: "kypSwift", count: count / 8) { _ = editor.type(c) }
     let original = editor.raw
@@ -125,11 +130,14 @@ func evaluate() async throws -> Bool {
 
   // Repeatedly extend the last clause without changing the preceding clauses.
   var draft = Editor(rules: rules)
-  for c in "しりょうをかくにんして、へんこうをほぞんしてから、てすとをじっこうして、githubde" {
+  for c in ":しりょうをかくにんして、へんこうをほぞんしてから、てすとをじっこうして、/GitHub" {
     _ = draft.type(c)
   }
+  _ = draft.act(.enter)
+  for c in "de/push" { _ = draft.type(c) }
+  _ = draft.act(.enter)
   var edits = [Double]()
-  for c in "pushsuru" {
+  for c in "suru" {
     let start = DispatchTime.now().uptimeNanoseconds
     _ = draft.type(c)
     guard let job = draft.request else { fatalError("Expected an active draft") }
@@ -138,7 +146,7 @@ func evaluate() async throws -> Bool {
   }
   print(
     "clause edits", draft.marked, "first ms", edits[0], "remaining median ms",
-    edits.dropFirst().sorted()[3])
+    edits.dropFirst().sorted()[1])
 
   return passed && draft.marked == "資料を確認して、変更を保存してから、テストを実行して、GitHub で push する"
 }

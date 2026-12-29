@@ -18,7 +18,6 @@ public struct Request: Sendable {
   public let rules: Rules
   public let session: UUID
   public let generation: Int
-  package let automaticEnglish: Bool
   public let pieces: [Piece]
   public let raw: [Character]
   public let context: String
@@ -55,7 +54,6 @@ public enum Effect: Sendable {
 }
 
 private struct Menu: Sendable {
-  let original: [Piece]
   var target: Range<Int>
   var options: [[Piece]]
   var index = 0
@@ -71,11 +69,11 @@ public struct Editor: Sendable {
   private var session = UUID()
   private var generation = 0
   public var rules: Rules
-  public var conversionKey: Character?
+  public var conversionKey: Character = ":"
   public private(set) var converting = false
   private var readingOnly = false
-  private var plain: Bool { conversionKey != nil && !converting && !abbrev && !direct }
-  package var hasMarkedText: Bool { active || converting || (conversionKey != nil && abbrev) }
+  private var plain: Bool { !converting && !abbrev && !direct }
+  package var hasMarkedText: Bool { active || converting || abbrev }
   public var app: String
   public var autoCommit = true
   public var live = true
@@ -143,7 +141,7 @@ public struct Editor: Sendable {
     let end = layout.positions[menu?.target.upperBound ?? cursor] ?? layout.text.count
     let start = menu.flatMap { layout.positions[$0.target.lowerBound] } ?? end
     let marker =
-      converting ? (selecting ? "▼" : "▽") : (abbrev && !active && conversionKey != nil ? "/" : "")
+      converting ? (selecting ? "▼" : "▽") : (abbrev && !active ? "/" : "")
     let location = layout.text.prefix(start).utf16.count
     return (
       marker + layout.text,
@@ -158,17 +156,17 @@ public struct Editor: Sendable {
     return result.positions[pos] ?? result.text.count
   }
   public var request: Request? {
-    guard !plain, active, menu?.needsPrediction != false, !abbrev, !direct, script == nil else {
+    guard converting, active, menu?.needsPrediction != false, !abbrev, !direct, script == nil else {
       return nil
     }
     return Request(
       rules: rules, session: session, generation: generation,
-      automaticEnglish: conversionKey == nil, pieces: parsed(),
+      pieces: parsed(),
       raw: strokes.map(\.char),
       context: context, app: app)
   }
   public func isCurrent(_ job: Request) -> Bool {
-    !plain && job.session == session && job.generation == generation
+    converting && job.session == session && job.generation == generation
       && menu?.needsPrediction != false
       && active && !abbrev
       && !direct && script == nil
@@ -232,7 +230,7 @@ public struct Editor: Sendable {
     }
   }
   private func render(_ p: [Piece]) -> Layout {
-    Layout(p, spacing: spacing && (conversionKey == nil || converting), exceptions: exceptions)
+    Layout(p, spacing: spacing && converting, exceptions: exceptions)
   }
   private mutating func invalidate() {
     generation += 1
@@ -319,7 +317,7 @@ public struct Editor: Sendable {
       clear()
       return erase ? [.clear] : []
     }
-    if plain || (abbrev && !converting && conversionKey != nil) {
+    if !converting {
       let text = marked
       clear()
       return verbatim(text)
@@ -335,7 +333,7 @@ public struct Editor: Sendable {
   }
   public mutating func reconvert(_ selected: String) {
     guard !active, !selected.isEmpty else { return }
-    converting = conversionKey != nil
+    converting = true
     let reading =
       dictionary.keys.sorted().first { dictionary[$0]?.contains(selected) == true }
       ?? (selected.applyingTransform(.hiraganaToKatakana, reverse: true) ?? selected)
@@ -381,7 +379,7 @@ public struct Editor: Sendable {
     }
     var effects = [Effect]()
     if selecting {
-      if converting { effects = commit() } else { accept() }
+      effects = commit()
     }
     if autoCommit && !abbrev && cursor == strokes.count && !"」』）》】”’。！？".contains(ch) {
       let tail = segments.reversed().lazy.flatMap { $0.text.reversed() }.first {
@@ -462,14 +460,13 @@ public struct Editor: Sendable {
       }
     }
     menu = Menu(
-      original: m.original, target: range, options: options(slice(range), whole: false),
+      target: range, options: options(slice(range), whole: false),
       whole: false, before: slice(0..<range.lowerBound),
       after: slice(range.upperBound..<strokes.count), originalSelection: m.originalSelection)
   }
   public mutating func act(_ action: Action) -> [Effect] {
     if action == .abbrev {
-      let effects = conversionKey != nil && (plain || selecting) ? commit() : []
-      if selecting { accept() }
+      let effects = plain || selecting ? commit() : []
       direct = false
       script = nil
       abbrev = true
@@ -482,7 +479,7 @@ public struct Editor: Sendable {
       return effects
     }
     if action == .japanese {
-      if abbrev && !converting && conversionKey != nil { return commit() }
+      if abbrev && !converting { return commit() }
       script = nil
       direct = false
       abbrev = false
@@ -510,12 +507,9 @@ public struct Editor: Sendable {
         selecting ? .selectingCandidate : abbrev ? .abbreviation : .composing(markedText: marked)
       switch state.enterAction {
       case .passThrough: return [.pass]
-      case .commit: return commit()
-      case .acceptCandidate:
-        if converting { return commit() }
-        accept()
+      case .commit, .acceptCandidate: return commit()
       case .finishAbbreviation:
-        if conversionKey != nil && !converting { return commit() }
+        if !converting { return commit() }
         abbrev = false
         invalidate()
       }
@@ -554,7 +548,7 @@ public struct Editor: Sendable {
       return []
     }
     if action == .undo && !selecting && !abbrev, let (event, keys, old) = previous {
-      converting = conversionKey != nil
+      converting = true
       let offset = keys.count
       let shifted = segments.map { p in
         var part = p
@@ -584,8 +578,8 @@ public struct Editor: Sendable {
           clear()
           return [.restoreSelection(text)]
         }
-        segments = converting ? parsed() : m.original
-        readingOnly = converting
+        segments = parsed()
+        readingOnly = true
         menu = nil
         invalidate()
         return []
@@ -609,10 +603,10 @@ public struct Editor: Sendable {
           dictionary = converter.words
         }
         let initial =
-          converting && (!live || readingOnly || needsPrediction)
+          (!live || readingOnly || needsPrediction)
           ? choices.first ?? segments : segments
         menu = Menu(
-          original: segments, target: 0..<strokes.count, options: options(initial, whole: true),
+          target: 0..<strokes.count, options: options(initial, whole: true),
           whole: true, needsPrediction: needsPrediction)
       } else {
         return commit() + [.pass]

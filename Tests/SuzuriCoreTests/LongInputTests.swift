@@ -8,18 +8,18 @@ import Testing
   let group = "👩‍💻今日はSwiftで"
   let rendered = "👩‍💻今日は Swift で"
   let input = String(repeating: group, count: 32)
-  e.feed(input)
+  e.feed(":" + input)
   #expect(e.marked == String(repeating: rendered, count: 32))
   _ = e.act(.home)
   for _ in 0..<(group.count * 16) { _ = e.act(.right) }
-  #expect(e.utf16Selection == NSRange(location: rendered.utf16.count * 16, length: 0))
+  #expect(e.utf16Selection == NSRange(location: rendered.utf16.count * 16 + 1, length: 0))
   _ = e.act(.delete)
   #expect(
     e.marked == String(repeating: rendered, count: 16) + String(rendered.dropFirst())
       + String(repeating: rendered, count: 15))
   e.feed("👩‍💻")
   #expect(e.raw == input)
-  #expect(e.utf16Selection.location == rendered.utf16.count * 16 + 5)
+  #expect(e.utf16Selection.location == rendered.utf16.count * 16 + 6)
 }
 
 @Test func protectedPiecesSurviveLateResponses() throws {

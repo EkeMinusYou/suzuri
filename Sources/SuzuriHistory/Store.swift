@@ -213,13 +213,6 @@ public final class Store {
       ]
       keys.append(key)
     }
-    for token in event.parts.surface.split(whereSeparator: { !$0.isASCII || !$0.isLetter })
-    where (4...40).contains(token.count) {
-      let term = String(token)
-      let key = term.lowercased()
-      let variant = Variant(reading: key, text: term)
-      keys.append(["english/" + key, String(decoding: try encoder.encode(variant), as: UTF8.self)])
-    }
     let phrase = completion && !event.app.isEmpty && Self.reusable(event.text) ? event.text : nil
     let delta = Delta(app: event.app, keys: keys, amount: event.manual ? 5 : 1, phrase: phrase)
     let block = try Block.pack(JSONEncoder().encode(delta))

@@ -8,7 +8,7 @@ private func phrase(_ prior: String, _ word: String, app: String = "test") throw
   var e = Editor(rules: try Rules(""), app: app)
   e.feed(prior)
   _ = e.commit()
-  e.feed(word)
+  e.feed(":" + word)
   return e
 }
 
@@ -23,8 +23,7 @@ private func phrase(_ prior: String, _ word: String, app: String = "test") throw
   _ = meal.act(.space)
   _ = meal.act(.next)
   #expect(meal.marked == "箸")
-  _ = meal.act(.enter)
-  guard case .commit(let entry) = meal.commit().first else {
+  guard case .commit(let entry) = meal.act(.enter).first else {
     Issue.record("Missing commit")
     return
   }

@@ -48,99 +48,7 @@ public struct Converter: Sendable {
     "つくる": ["作る", "創る"], "つかう": ["使う"], "みる": ["見る"], "かく": ["書く", "描く"], "おせわに": ["お世話に"],
     "にほんご": ["日本語"], "へんかん": ["変換"], "げんご": ["言語"], "せいせい": ["生成"], "さいと": ["サイト"],
   ]
-  package var englishLookup: (@Sendable (String) -> Bool)?
-  public var english: Set<String> = [
-    "slack", "discord", "safari", "chrome", "vscode", "xcode", "backend", "frontend", "github",
-    "swift", "push", "pull", "commit", "git", "issue", "branch", "merge", "test", "web",
-    "site", "inputmethodkit", "macos", "ime", "ui", "ai", "api", "code", "review", "open", "source",
-    "local", "hello", "world", "apple", "google", "python", "rust", "chatgpt", "docker", "terminal",
-    "linux", "windows", "build", "server", "client", "file", "check", "update", "download",
-    "install", "release", "command", "line", "url", "json", "html", "css", "javascript",
-    "typescript", "react", "readme", "editor", "text", "xcode", "vim", "skk", "suzuri",
-  ]
-  public var casing: [String: String] = Dictionary(
-    uniqueKeysWithValues: [
-      "Slack", "Discord", "Safari", "Chrome", "VSCode", "GitHub", "Swift", "InputMethodKit",
-      "macOS", "IME", "UI", "AI", "API", "Web", "Apple",
-      "Google", "Python", "Rust", "ChatGPT", "Docker", "Linux", "Windows", "URL", "JSON", "HTML",
-      "CSS", "JavaScript", "TypeScript", "React", "README", "Xcode", "Vim", "SKK", "Suzuri",
-    ].map { ($0.lowercased(), $0) })
   public init() {}
-  private func mixed(_ job: Request) -> [Piece] {
-    guard job.automaticEnglish else { return job.pieces }
-    let keys = job.raw.map { Stroke(char: $0, literal: false) }
-    let command =
-      job.app.lowercased().contains("terminal") || job.app.lowercased().contains("iterm")
-      || job.context.hasSuffix("$ ")
-    let particles: Set<String> = ["de", "wo", "ni", "ha", "ga", "no", "to", "mo"]
-    let boundaries = Set(job.pieces.map { $0.range.lowerBound } + [job.raw.count])
-    var result = [Piece]()
-    func scan(_ range: Range<Int>) {
-      var start = range.lowerBound
-      var i = start
-      while i < range.upperBound {
-        var match = ""
-        var token = ""
-        for c in job.raw[i..<range.upperBound].prefix(32) {
-          guard c.isASCII && c.isLetter else { break }
-          token.append(c)
-          let lower = token.lowercased()
-          let known = english.contains(lower) || token == "Enter"
-          guard known || command || (englishLookup != nil && token.count >= 5) else { continue }
-          let commandWord =
-            command && i == range.lowerBound && i + token.count == range.upperBound
-            && ["cd", "cp", "ls", "mv", "cat", "rm"].contains(token)
-          // Avoid splitting a kana syllable to extract a short English acronym.
-          let short = token.count <= 3 && token == token.lowercased()
-          let end = i + token.count
-          let particle = String(job.raw[end..<range.upperBound].prefix(2))
-          let independent =
-            token.count >= 3 && particles.contains(particle)
-          let aligned =
-            !short
-            || (boundaries.contains(i)
-              && (independent || boundaries.contains(end)))
-          let ambiguous = ["ai", "ui"].contains(token) && !command
-          if known && aligned && !ambiguous || commandWord {
-            match = token
-            continue
-          }
-          // Only probe credible word boundaries. Preserve complete kana parses
-          // such as "sakura" unless capitalization explicitly suggests English.
-          guard !known, token.count >= 5, let englishLookup,
-            i == range.lowerBound || !job.raw[i - 1].isASCII
-              || particles.contains(String(job.raw[max(range.lowerBound, i - 2)..<i])),
-            end == range.upperBound || !job.raw[end].isASCII || independent,
-            englishLookup(lower),
-            lower != token
-              || job.rules.parse(keys, i..<end).contains(where: {
-                $0.reading.contains(where: { $0.isASCII && $0.isLetter })
-              })
-          else { continue }
-          match = token
-        }
-        if match.isEmpty {
-          i += 1
-          continue
-        }
-        result += job.rules.parse(keys, start..<i)
-        let end = i + match.count
-        result.append(Piece(range: i..<end, reading: match, text: casing[match] ?? match))
-        i = end
-        start = i
-      }
-      result += job.rules.parse(keys, start..<range.upperBound)
-    }
-    var start = 0
-    for p in job.pieces where p.fixed {
-      scan(start..<p.range.lowerBound)
-      result.append(p)
-      start = p.range.upperBound
-    }
-    scan(start..<keys.count)
-    return result
-  }
-
   private func paths(_ parts: [Piece]) -> [[Piece]] {
     var paths = Array(repeating: [([Piece], Int)](), count: parts.count + 1)
     paths[0] = [([], 0)]
@@ -200,7 +108,7 @@ public struct Converter: Sendable {
   public func predict(
     _ job: Request, learned: [Variant] = [], model: (String, String) -> String? = { _, _ in nil }
   ) -> Response {
-    let parts = mixed(job)
+    let parts = job.pieces
     var preferred = [Piece]()
     var alternatives = [[Piece]]()
     var pending = [Piece]()
@@ -266,7 +174,7 @@ public struct Converter: Sendable {
     var ranked = [[Piece]]()
     var exceptions = Set<Int>()
     for v in learned {
-      guard let candidate = v.restore(parts) ?? v.restore(job.pieces) else { continue }
+      guard let candidate = v.restore(parts) else { continue }
       if ranked.isEmpty {
         exceptions = Set(
           v.joined.compactMap {
@@ -275,10 +183,9 @@ public struct Converter: Sendable {
       }
       ranked.append(candidate)
     }
-    var response = Response(ranked + [preferred] + alternatives + [parts, job.pieces])
+    var response = Response(ranked + [preferred] + alternatives + [parts])
     response.exceptions = exceptions
     response.dictionary = words
     return response
   }
-  public func reading(_ job: Request) -> String { mixed(job).reading }
 }
