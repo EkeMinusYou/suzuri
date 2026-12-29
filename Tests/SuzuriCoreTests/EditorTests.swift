@@ -40,7 +40,9 @@ extension Editor {
   }
   e.feed("zhz/z ")
   #expect(e.marked == "ずう・　")
-  e.feed("/a! b")
+  e.feed("/a!")
+  _ = e.act(.explicitSpace)
+  e.feed("b")
   #expect(e.abbrev)
   #expect(e.act(.enter).isEmpty)
   #expect(e.marked == "ずう・　a! b")
@@ -123,6 +125,8 @@ private struct Fake: TextClient {
   #expect(e.marked == ":/!?::")
   _ = e.act(.enter)
   _ = e.act(.enter)
+  #expect(e.direct)
+  _ = e.act(.japanese)
   e.live = false
   e.feed(":kyp")
   let job = try #require(e.request)

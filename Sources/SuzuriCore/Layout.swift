@@ -10,7 +10,7 @@ struct Layout {
   var text = ""
 
   // Keep these offsets in the regex engine's UTF-16 units until the rendering pass.
-  private static func boundaries(_ source: String) -> Set<Int> {
+  static func boundaries(_ source: String) -> Set<Int> {
     var gaps = Set<Int>()
     var previousEnd = 0
     var last: Substring = ""

@@ -294,13 +294,13 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   #expect(h.doc.body.string == "・▽")
   h.type("GitHub")
   #expect(h.doc.body.string == "・▽GitHub" && h.doc.selection.location == 8)
-  h.key(" ", code: 49)
+  h.key(" ", code: 49, flags: .shift)
   h.type("https://a:b")
   #expect(h.editor.request == nil && h.editor.abbrev)
   let done = h.key("\r", code: 36)
   #expect(done && h.doc.body.string == "・GitHub https://a:b" && h.doc.marked == missing)
   h.type("ha")
-  #expect(h.doc.body.string.hasSuffix("a:bは"))
+  #expect(h.doc.body.string.hasSuffix("a:b は"))
   h.type(":kyp/Swift")
   #expect(h.doc.body.string.hasSuffix("▽きょう Swift"))
   h.key("\r", code: 36)
@@ -506,8 +506,51 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   #expect(press("shift-f10") == "A")
   #expect(press("shift-f8") == "あ")
   #expect(press("ctrl-e") == "A")
-  #expect(press("/") == nil)
+  guard case .pass = editor.key("/", character: "/", settings: settings).first else {
+    Issue.record("Direct input should pass the slash to the client")
+    return
+  }
+  #expect(!editor.abbrev && editor.direct)
+  #expect(press("ctrl-;") == nil)
   #expect(editor.abbrev)
   #expect(press("backspace") == nil)
   #expect(editor.direct)
+}
+
+@MainActor @Test func abbreviationSpacingAcrossCommits() throws {
+  var h = try Harness()
+  h.type("ha/GitHub")
+  h.key("\r", code: 36)
+  #expect(h.doc.body.string == "は GitHub")
+  h.type("ha")
+  #expect(h.doc.body.string == "は GitHub は")
+  h.type("/Swift")
+  h.key("\r", code: 36)
+  h.type(".")
+  #expect(h.doc.body.string == "は GitHub は Swift。")
+  h.type("/128GB")
+  h.key("\r", code: 36)
+  h.type("ha")
+  #expect(h.doc.body.string.hasSuffix("128GBは"))
+  h.editor.spacing = false
+  h.type("/abc")
+  h.key("\r", code: 36)
+  h.type("ha")
+  #expect(h.doc.body.string.hasSuffix("はabcは"))
+}
+
+@MainActor @Test func registrationKeepsDraftInsideMarkedRange() throws {
+  var h = try Harness()
+  h.type(":kyp")
+  h.key(" ", code: 49)
+  h.key("p", flags: .control)
+  #expect(h.editor.menuRows[h.editor.selected] == "単語登録…")
+  h.key("\r", code: 36)
+  #expect(h.doc.body.string == "[登録：きょう]")
+  h.type(":kyp")
+  h.key(" ", code: 49)
+  h.key("\r", code: 36)
+  #expect(h.doc.body.string == "[登録：きょう]今日")
+  h.key("\r", code: 36)
+  #expect(h.doc.body.string == "今日" && h.doc.marked == missing)
 }

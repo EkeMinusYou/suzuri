@@ -7,6 +7,9 @@ public struct Settings: Sendable {
   public var conversionKey: Character = ":"
   fileprivate var disabled = Set<String>()
   public var bindings: [String: Action] = [
+    "abbrev.tab": .complete, "abbrev.shift-tab": .previousCompletion,
+    "composing.ctrl-shift-s": .register, "selecting.ctrl-shift-s": .register,
+    "abbrev.ctrl-shift-s": .register,
     "return": .enter, "space": .space, "shift-space": .explicitSpace, "escape": .cancel,
     "ctrl-g": .cancel, "ctrl-;": .abbrev,
     "backspace": .backspace, "ctrl-h": .backspace, "delete": .delete, "ctrl-d": .delete,
@@ -107,7 +110,12 @@ public struct Settings: Sendable {
 }
 
 extension Editor {
-  public mutating func key(_ name: String, character: Character?, settings: Settings) -> [Effect] {
+  public mutating func key(
+    _ name: String, character: Character?, settings: Settings, lookup: AbbreviationLookup? = nil
+  ) -> [Effect] {
+    if registering {
+      return registrationKey(name, character: character, settings: settings, lookup: lookup)
+    }
     if name == "ctrl-j" { return [.pass] }
     let state =
       direct
@@ -116,15 +124,19 @@ extension Editor {
     let action =
       settings.disabled.contains(specific)
       ? nil : settings.bindings[specific] ?? settings.bindings[name]
-    if let ch = character, ch != " ", abbrev || (action != nil && completesRule(ch)) {
+    if direct, action == .abbrev, name.count == 1, settings.bindings[specific] == nil {
+      return [.pass]
+    }
+    if let ch = character, ch != " ", (abbrev && !selecting) || (action != nil && completesRule(ch))
+    {
       return insert(ch)
     }
     if let ch = character, ch == conversionKey, !abbrev && !direct { return insert(ch) }
-    if let action { return act(action) }
+    if let action { return act(action, lookup: lookup) }
     if selecting, !settings.disabled.contains(specific), let ch = character,
       name == String(ch), let number = Int(name), chooseRow(number)
     {
-      return commit()
+      return act(.enter, lookup: lookup)
     }
     if let ch = character { return insert(ch) }
     return [.pass]

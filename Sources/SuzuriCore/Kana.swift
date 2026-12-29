@@ -96,6 +96,7 @@ public struct Rules: Sendable {
 struct Stroke: Sendable, Equatable {
   let char: Character
   let literal: Bool
+  var abbreviation = false
 }
 public struct Piece: Sendable, Equatable {
   public var range: Range<Int>

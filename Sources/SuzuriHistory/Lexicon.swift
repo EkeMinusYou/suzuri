@@ -3,7 +3,7 @@ import SQLite3
 import SuzuriCore
 
 final class Lexicon {
-  private let db: OpaquePointer
+  let db: OpaquePointer
   private let lookup: OpaquePointer
   private var morphology: Morphology?
   init?(_ url: URL) {

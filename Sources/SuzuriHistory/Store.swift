@@ -308,3 +308,20 @@ public final class Store {
     return result
   }
 }
+
+extension Store {
+  func completions(_ prefix: String) throws -> [String] {
+    var keys = [String]()
+    try run(
+      "SELECT DISTINCT reading FROM personal WHERE reading>?1 AND reading<(?1||char(1114111)) ORDER BY reading LIMIT 64",
+      [prefix]
+    ) {
+      if let text = sqlite3_column_text($0, 0) { keys.append(String(cString: text)) }
+    }
+    return keys
+  }
+
+  func register(_ key: String, word: String) throws {
+    try run("INSERT OR IGNORE INTO personal VALUES(?,?)", [key, word])
+  }
+}

@@ -58,7 +58,7 @@ private final class Preview {
   }
   func show(_ editor: Editor, _ input: IMKTextInput, prior: Editor? = nil, error: String? = nil) {
     let indicator = error == nil && !editor.selecting ? editor.modeIndicator(from: prior) : nil
-    let message = error ?? (editor.abbrev ? "ABC" : indicator ?? "")
+    let message = error ?? (editor.abbrev && !editor.selecting ? "ABC" : indicator ?? "")
     guard editor.selecting || !message.isEmpty else {
       hide()
       return
@@ -69,7 +69,7 @@ private final class Preview {
       NSScreen.screens.first { $0.frame.contains(rect.origin) }?.visibleFrame ?? NSScreen.main?
       .visibleFrame ?? rect
     let size = panel.configure(
-      candidates: error == nil ? editor.candidates : [], selected: editor.selected,
+      candidates: error == nil ? editor.menuRows : [], selected: editor.selected,
       pageSize: Editor.pageSize, message: message, isError: error != nil,
       maxWidth: min(580, area.width))
     let x = max(area.minX, min(rect.minX, area.maxX - size.width))
@@ -94,6 +94,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
   private var pendingSave: Task<Void, Never>?
   private var focused = false
   private var owner: DraftOwner?
+  private var lastCommitEnd: Int?
   private lazy var preview = Preview()
   private var loader = SettingsLoader(
     folder: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
@@ -160,6 +161,15 @@ final class Controller: IMKInputController, @unchecked Sendable {
     let current = editor.hasMarkedText ? DraftOwner(input) : nil
     guard revision == draft.revision else { return handled }
     owner = current
+    if !handled {
+      lastCommitEnd = nil
+      editor.breakAdjacency()
+    } else if current == nil, !effects.isEmpty {
+      let selection = input.selectedRange()
+      guard revision == draft.revision else { return handled }
+      lastCommitEnd =
+        selection.length == 0 && selection.location != NSNotFound ? selection.location : nil
+    }
     preview.show(editor, input, prior: prior, error: error)
     guard revision == draft.revision else { return handled }
     if handled, let request = editor.request, let owner {
@@ -214,14 +224,31 @@ final class Controller: IMKInputController, @unchecked Sendable {
         case .unavailable: break
         }
       }
-      if !editor.hasMarkedText && !editor.abbrev { refresh(input) }
+      if !editor.hasMarkedText {
+        refresh(input)
+        if let lastCommitEnd {
+          let revision = draft.revision
+          let selection = input.selectedRange()
+          guard revision == draft.revision else { return false }
+          if selection != NSRange(location: lastCommitEnd, length: 0) { editor.breakAdjacency() }
+        } else {
+          editor.breakAdjacency()
+        }
+      }
       guard
         let key = InputKey(
           code: event.keyCode, flags: event.modifierFlags, characters: event.characters,
           unmodified: event.charactersIgnoringModifiers)
-      else { return false }
+      else {
+        lastCommitEnd = nil
+        editor.breakAdjacency()
+        return false
+      }
       let prior = editor
-      let actions = editor.key(key.name, character: key.character, settings: settings)
+      let config = settings
+      let actions = editor.key(key.name, character: key.character, settings: config) { query in
+        pipeline.resolveAbbreviation(query, settings: config)
+      }
       return update(input, actions, prior: prior, canDefer: canDefer)
     }
   }
@@ -231,6 +258,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
     work?.cancel()
     work = nil
     owner = nil
+    lastCommitEnd = nil
     editor = Editor(rules: settings.rules, app: editor.app, direct: editor.direct)
     preview.hide()
   }

@@ -145,3 +145,34 @@ func allReferenceRulesWorkInPlainInput() throws {
     #expect(choices.contains(candidate))
   }
 }
+
+@Test func embeddedAbbreviationAndSpacingBoundaries() throws {
+  var e = Editor(rules: try Rules("ha,は"))
+  e.dictionary = ["abc": ["ABC"]]
+  e.feed("ha:/abc")
+  _ = e.act(.space)
+  #expect(e.candidates == ["ABC"])
+  _ = e.act(.enter)
+  #expect(e.converting && !e.abbrev && e.marked == "ABC")
+  guard case .commit(let item) = e.act(.enter).first else {
+    Issue.record("Expected a scoped commit")
+    return
+  }
+  #expect(item.text == " ABC")
+  e.breakAdjacency()
+  guard case .verbatim("は") = e.feed("ha").first else {
+    Issue.record("Cursor moved")
+    return
+  }
+  e.feed("/abc")
+  _ = e.act(.enter)
+  e.feed(":ha")
+  guard case .commit(let next) = e.act(.enter).first else {
+    Issue.record("Expected kana commit")
+    return
+  }
+  #expect(next.text == " は")
+  e.feed("/abc")
+  _ = e.act(.cancel)
+  #expect(!e.abbrev && !e.active)
+}

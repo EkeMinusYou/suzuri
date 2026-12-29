@@ -58,15 +58,7 @@ public actor Pipeline {
       loaded = true
       if let weights { decoder = try? Decoder(url: weights) }
     }
-    if !settings.dictionary.isEmpty, imported != settings.dictionary,
-      let skk = try? String(
-        contentsOfFile: (settings.dictionary as NSString).expandingTildeInPath, encoding: .utf8)
-    {
-      do {
-        try store?.importSKK(skk)
-        imported = settings.dictionary
-      } catch {}
-    }
+    importDictionary(settings)
     guard !Task.isCancelled else { return Response([]) }
     dictionaries.refresh(session: job.session)
     var converter = Converter()
@@ -134,5 +126,42 @@ public actor Pipeline {
       })
     result.previewOnly = preview
     return result
+  }
+}
+
+extension Pipeline {
+  private func importDictionary(_ settings: Settings) {
+    if !settings.dictionary.isEmpty, imported != settings.dictionary,
+      let skk = try? String(
+        contentsOfFile: (settings.dictionary as NSString).expandingTildeInPath, encoding: .utf8)
+    {
+      do {
+        try store?.importSKK(skk)
+        imported = settings.dictionary
+      } catch {}
+    }
+  }
+  package func abbreviation(_ query: AbbreviationQuery, settings: Settings) throws -> [String] {
+    try Task.checkCancellation()
+    open()
+    importDictionary(settings)
+    dictionaries.refresh(session: query.session)
+    try Task.checkCancellation()
+    let key = query.key
+    var values = [String]()
+    switch query.operation {
+    case .convert:
+      values = try store?.variants(key, app: query.app).map { $0.words.joined() } ?? []
+      values += dictionaries.lexicon?.find(key) ?? []
+    case .complete:
+      values = try store?.completions(key) ?? []
+      values += dictionaries.lexicon?.completions(key) ?? []
+    case .register(let word):
+      guard let store else { throw Failure.database }
+      try store.register(key, word: word)
+      return [word]
+    }
+    var seen = Set<String>()
+    return values.filter { !$0.isEmpty && seen.insert($0).inserted }
   }
 }
