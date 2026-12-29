@@ -424,6 +424,13 @@ public struct Editor: Sendable {
         m.index = (m.index + (action == .previous ? -1 : 1) + m.options.count) % m.options.count
         menu = m
       } else if action == .space {
+        // Freeze a local list even if the background prediction has not arrived yet.
+        if choices.isEmpty, strokes.count <= 128, let job = request {
+          var converter = Converter()
+          converter.words.merge(dictionary) { _, current in current }
+          choices = converter.predict(job).choices
+          dictionary = converter.words
+        }
         menu = Menu(
           original: segments, target: 0..<strokes.count, options: options(segments, whole: true),
           whole: true)

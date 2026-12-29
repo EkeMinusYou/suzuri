@@ -145,3 +145,40 @@ private struct Fake: TextClient {
   _ = e.act(.backspace)
   #expect(e.marked == "きょう。h")
 }
+
+@Test func replayMixedEditing() throws {
+  var e = try editor()
+  let chars = Array("akypzh/ ?;!@L:」🙂")
+  let actions: [Action] = [
+    .backspace, .delete, .space, .explicitSpace, .left, .right, .next, .previous, .cancel, .enter,
+    .undo, .shorten, .extend, .home, .end, .kana, .halfKana, .wide, .abbrev, .tab,
+  ]
+  var seed: UInt64 = 17
+  func pick(_ count: Int) -> Int {
+    seed = seed &* 6_364_136_223_846_793_005 &+ 1
+    return Int((seed >> 32) % UInt64(count))
+  }
+  for _ in 0..<1200 {
+    if pick(3) == 0 {
+      _ = e.type(chars[pick(chars.count)])
+    } else {
+      _ = e.act(actions[pick(actions.count)])
+    }
+    if pick(5) == 0, let job = e.request { e.receive(Converter().predict(job), for: job) }
+    let bounds = e.pieces.flatMap { Array($0.range) }
+    #expect(bounds == Array(0..<e.raw.count))
+    #expect(e.cursor <= e.raw.count && e.cursor >= 0)
+    #expect(NSMaxRange(e.utf16Selection) <= e.marked.utf16.count)
+  }
+}
+
+@Test func immediateMenu() throws {
+  var e = try editor()
+  e.feed("kyphaameds")
+  let job = try #require(e.request)
+  _ = e.act(.space)
+  let frozen = e.candidates
+  #expect(frozen.contains("今日は雨です"))
+  e.receive(Response([job.pieces.merged("別候補")]), for: job)
+  #expect(e.candidates == frozen)
+}

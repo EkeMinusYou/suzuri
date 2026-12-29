@@ -164,3 +164,49 @@ func spacing(_ pair: (String, String)) throws {
   e.receive(await pipeline.predict(next, settings: settings), for: next)
   #expect(e.marked == "Nebulaで")
 }
+
+@Test func englishParticleBoundary() throws {
+  let rules = try Rules("gi,ぎ\ntd,てん\ne,え\nde,で")
+  var e = Editor(rules: rules)
+  e.feed("gitdecommit")
+  let job = try #require(e.request)
+  e.receive(Converter().predict(job), for: job)
+  #expect(e.marked == "git で commit")
+}
+
+@Test func phraseBoundariesAndStaleSession() throws {
+  var e = try editor()
+  e.feed("kyphaameds")
+  let job = try #require(e.request)
+  let result = Converter().predict(job)
+  var other = try editor()
+  other.feed("kyphaameds")
+  other.receive(result, for: job)
+  #expect(other.marked == "きょうはあめです")
+  e.receive(result, for: job)
+  _ = e.act(.space)
+  _ = e.act(.right)
+  let before = e.utf16Selection
+  _ = e.act(.shorten)
+  #expect(e.utf16Selection.length < before.length || e.pieces.first?.reading == "きょう")
+  _ = e.act(.extend)
+  _ = e.act(.cancel)
+  #expect(e.marked == "今日は雨です")
+}
+
+@Test func personalDictionaryThroughPipeline() async throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let file = folder.appendingPathComponent("sample.skk")
+  try "すずり /硯;stone/".write(to: file, atomically: true, encoding: .utf8)
+  let pipeline = Pipeline(weights: nil, database: folder.appendingPathComponent("test.db"))
+  let rules = try Rules("")
+  var config = Settings(rules: rules)
+  config.dictionary = file.path
+  var e = Editor(rules: rules)
+  e.feed("すずり")
+  let job = try #require(e.request)
+  e.receive(await pipeline.predict(job, settings: config), for: job)
+  #expect(e.marked == "硯")
+}

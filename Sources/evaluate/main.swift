@@ -6,8 +6,11 @@ guard CommandLine.arguments.count == 3 else {
   print("evaluate model.gguf kana-rule.conf")
   exit(2)
 }
+let db = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: db) }
 let pipeline = Pipeline(
   weights: URL(fileURLWithPath: CommandLine.arguments[1]),
+  database: db,
   terms: ProcessInfo.processInfo.environment["SUZURI_TERMS"].map { URL(fileURLWithPath: $0) })
 let rules = try Rules(String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8))
 let examples = [
@@ -17,31 +20,56 @@ let examples = [
   ("", "githubdepushsuru", "GitHub で push する"), ("", "swiftdeimewotukuru", "Swift で IME を作る"),
   ("", "kyphaameds", "今日は雨です"), ("", "cp", "ちょう"), ("", "cd", "ちぇん"),
 ]
+let additional = [
+  ("", "らいしゅうのかいぎはげつようびです", "来週の会議は月曜日です"),
+  ("", "でんしゃにのってえきまでいく", "電車に乗って駅まで行く"),
+  ("", "しりょうをかくにんしました", "資料を確認しました"),
+  ("", "きのうはたのしかった", "昨日は楽しかった"),
+  ("", "てすとをじっこうする", "テストを実行する"),
+  ("", "あたらしいばーじょん", "新しいバージョン"),
+  ("", "へんこうをほぞんする", "変更を保存する"),
+  ("", "あさごはんをたべる", "朝ご飯を食べる"),
+  ("", "だいじょうぶです", "大丈夫です"),
+  ("", "おつかれさまです", "お疲れ様です"),
+  ("", "kaimono", "買い物"),
+  ("", "pythonwotukau", "Python を使う"),
+  ("", "gitdecommit", "git で commit"),
+  ("", "macosde", "macOS で"),
+  ("", "dockerwougokasu", "Docker を動かす"),
+  ("メガネを", "かける", "掛ける"),
+  ("エンジンを", "かける", "かける"),
+  ("熱いお茶が", "のみたい", "飲みたい"),
+  ("子供の", "せいちょう", "成長"),
+  ("景気の", "かいふく", "回復"),
+]
 var config = Settings(rules: rules)
-var top = 0
-var within = 0
-for (context, keys, expected) in examples {
-  var editor = Editor(rules: rules)
-  for c in context { _ = editor.type(c) }
-  _ = editor.commit()
-  for c in keys { _ = editor.type(c) }
-  guard let request = editor.request else { continue }
-  let response = await pipeline.predict(request, settings: config)
-  editor.receive(response, for: request)
-  let first = editor.marked
-  _ = editor.act(.space)
-  if first == expected { top += 1 }
-  if editor.candidates.contains(expected) { within += 1 }
-  print(
-    context, keys, first, editor.candidates.firstIndex(of: expected).map { String($0 + 1) } ?? "-")
+for cases in [examples, additional] {
+  var top = 0
+  var within = 0
+  for (context, keys, expected) in cases {
+    var editor = Editor(rules: rules)
+    for c in context { _ = editor.type(c) }
+    _ = editor.commit()
+    for c in keys { _ = editor.type(c) }
+    guard let request = editor.request else { continue }
+    let response = await pipeline.predict(request, settings: config)
+    editor.receive(response, for: request)
+    let first = editor.marked
+    _ = editor.act(.space)
+    if first == expected { top += 1 }
+    if editor.candidates.contains(expected) { within += 1 }
+    print(
+      context, keys, first, editor.candidates.firstIndex(of: expected).map { String($0 + 1) } ?? "-"
+    )
+  }
+  print("top-1", top, "in menu", within, "of", cases.count)
 }
-print("top-1", top, "in menu", within, "of", examples.count)
 for enabled in [false, true] {
   config.completion = enabled
   var times = [Double]()
-  for _ in 0..<4 {
+  for iteration in 0..<6 {
     var editor = Editor(rules: rules)
-    for c in "kyphaameds" {
+    for c in iteration.isMultiple(of: 2) ? "kyphaameds" : "osewani" {
       let start = Date()
       _ = editor.type(c)
       if let request = editor.request {
@@ -53,5 +81,7 @@ for enabled in [false, true] {
     }
   }
   times.sort()
-  print("completion", enabled, "p50/p95 ms", times[19], times[37])
+  print(
+    "completion", enabled, "p50/p95 ms", times[times.count / 2],
+    times[Int(ceil(Double(times.count) * 0.95)) - 1])
 }

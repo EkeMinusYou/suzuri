@@ -1,6 +1,9 @@
 import Foundation
 
 struct Layout {
+  private static let pattern =
+    #"https?://[a-zA-Z0-9./_~:?&=%+#-]+|[0-9]+(?:[.][0-9]+)?[a-zA-Z]*|[a-zA-Z]+[a-zA-Z0-9_]*|[ぁ-ヿ一-鿿々ー]+"#
+  private static let regex = try! NSRegularExpression(pattern: pattern)
   var positions = [0: 0]
   var spaces = Set<Int>()
   var text = ""
@@ -10,12 +13,10 @@ struct Layout {
     var gaps = Set<Int>()
     if spacing {
       let source = String(chars)
-      let pattern =
-        #"https?://[a-zA-Z0-9./_~:?&=%+#-]+|[0-9]+(?:[.][0-9]+)?[a-zA-Z]*|[a-zA-Z]+[a-zA-Z0-9_]*|[ぁ-ヿ一-鿿々ー]+"#
-      let regex = try! NSRegularExpression(pattern: pattern)
       var previousEnd = 0
       var last = ""
-      for match in regex.matches(in: source, range: NSRange(source.startIndex..., in: source)) {
+      for match in Self.regex.matches(in: source, range: NSRange(source.startIndex..., in: source))
+      {
         guard let r = Range(match.range, in: source) else { continue }
         let word = String(source[r])
         let start = source.distance(from: source.startIndex, to: r.lowerBound)

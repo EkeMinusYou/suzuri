@@ -84,10 +84,14 @@ public struct Converter: Sendable {
             && ["cd", "cp", "ls", "mv", "cat", "rm"].contains(token)
           // Avoid splitting a kana syllable to extract a short English acronym.
           let short = token.count <= 3 && token == token.lowercased()
+          let end = i + token.count
+          let particle = String(job.raw[end..<range.upperBound].prefix(2))
+          let independent =
+            token.count >= 3 && ["de", "wo", "ni", "ha", "ga", "no", "to", "mo"].contains(particle)
           let aligned =
             !short
             || (job.pieces.contains { $0.range.lowerBound == i }
-              && job.pieces.contains { $0.range.upperBound == i + token.count })
+              && (independent || job.pieces.contains { $0.range.upperBound == end }))
           let ambiguous = ["ai", "ui"].contains(token) && !command
           if english.contains(token.lowercased()) && aligned && !ambiguous
             || commandWord
