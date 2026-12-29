@@ -37,7 +37,7 @@ Tools/check-app.sh
 ビルド結果は `.build/Suzuri.app`。SUZURI_RULES はテストと評価用。アプリには個人設定を含めない。モデル未指定時は辞書と読みだけで動作する。ビルド時に libzstd とライセンスを同梱し、アドホック署名とオフライン検査が成功してからビルド結果を置き換える。check-app.sh で再検査できる。macOS 13 を最小ターゲットにしているが、手元の libzstd は macOS 27 用で、旧 OS での動作は未確認。
 
 - 重みは Miwa-Keita の [zenz-v3.5-xsmall-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf)（CC BY-SA 4.0、無変更）。参照用 llama.cpp は組み込まない。
-- [SKK-JISYO.L](https://github.com/skk-dev/dict/blob/0a164e6b990c5eb5b59eb7d8789f08865dc2f644/SKK-JISYO.L)（SKK Development Team ほか、GPL-2.0-or-later）の読みと表記を検索用 SQLite に変換する。元ファイル、ライセンスと変換スクリプトを Suzuri.app に同梱する。送り仮名と注釈の対応は限定的。
+- [SKK-JISYO.L](https://github.com/skk-dev/dict/blob/0a164e6b990c5eb5b59eb7d8789f08865dc2f644/SKK-JISYO.L)（SKK Development Team ほか、GPL-2.0-or-later）の読みと表記を検索用 SQLite に変換する。元ファイル、ライセンスと変換スクリプトを Suzuri.app に同梱する。送り仮名の対応は限定的。
 - 英単語の判定には、利用できる場合に限り /usr/share/dict/words も読み取り専用で使う。
 - 文章補完は定型文の文字 n-gram とアプリ別の確定履歴を使う。学習と補完が有効な場合、同じアプリで繰り返し確定した日本語の続きも最大 20 文字まで提案する。Tab で採用する。
 
@@ -48,6 +48,8 @@ Tools/check-app.sh
 Space で候補を開く。1 ページに最大 9 件を表示し、選択行を強調する。Space / Ctrl+N で次、X / Ctrl+P で前の候補へ移動する。数字の 1〜9 で表示中の行を採用できる。候補選択中の Enter と同じく、採用後も未確定のまま入力を続けられる。Esc で選択前の表示に戻る。
 
 推論が完了する前に Space を押した場合、すぐに表示できる候補を先に出す。追加候補は末尾に並び、選択中の行と既存の順序は維持される。
+
+候補を選ぶと横に読みと説明が出る。個人辞書と SKK-JISYO.L の注釈（表記の後の `;` 以降）、macOS のシステム辞書の語義を端末内で検索する。文全体の候補では先頭候補と異なる語を優先する。説明がない場合はパネルを表示しない。長い説明はスクロールできる。個人辞書は下記の dictionary で指定したファイルから取り込む。macSKK の個人辞書は自動参照しない。
 
 ## 設定
 

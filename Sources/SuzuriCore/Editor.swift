@@ -111,7 +111,13 @@ public struct Editor: Sendable {
         return changed
       }
     }
-    return words.first { $0.reading != $0.text } ?? words.first
+    if let converted = words.first(where: { $0.reading != $0.text }) { return converted }
+    // Raw kana can be split into one piece per keystroke group. Looking up
+    // just the first piece would give the definition of a single syllable.
+    guard words.count == menu.options[menu.index].count, words.count <= 64,
+      words.surface.utf16.count <= 64
+    else { return nil }
+    return words.merged(words.surface).first
   }
   package static let pageSize = 9
   mutating func chooseRow(_ number: Int) -> Bool {

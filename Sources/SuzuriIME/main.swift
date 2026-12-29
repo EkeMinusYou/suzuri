@@ -11,10 +11,48 @@ private let pipeline = Pipeline(
 
 @MainActor
 private final class Preview {
-  let window = NSPanel(
+  private let window = NSPanel(
     contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
     defer: true)
   private let panel = CandidateView()
+  private let annotation = AnnotationPanel()
+  private var lookup: Task<Void, Never>?
+  private var target: Piece?
+  private var entry: DictionaryEntry?
+  private var area = NSRect.zero
+
+  func hide() {
+    if window.isVisible { window.orderOut(nil) }
+    updateAnnotation(nil)
+  }
+
+  private func updateAnnotation(_ next: Piece?) {
+    if target == next {
+      if let entry { annotation.show(entry, beside: window.frame, in: area) }
+      return
+    }
+    lookup?.cancel()
+    annotation.hide()
+    target = next
+    entry = nil
+    guard let next else { return }
+    lookup = Task { [weak self] in
+      do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+      let local = await pipeline.notes(for: next)
+      guard !Task.isCancelled else { return }
+      if local.hasContent { self?.display(local, for: next) }
+      let enriched = await SystemDictionary.shared.addingDefinition(to: local)
+      guard !Task.isCancelled, enriched.definition != nil else { return }
+      self?.display(enriched, for: next)
+    }
+  }
+
+  private func display(_ result: DictionaryEntry, for word: Piece) {
+    guard window.isVisible, target == word else { return }
+    entry = result
+    annotation.show(result, beside: window.frame, in: area)
+  }
+
   init() {
     window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.popUpMenuWindow)))
     window.hasShadow = true
@@ -26,12 +64,12 @@ private final class Preview {
   func show(_ editor: Editor, _ input: IMKTextInput, error: String? = nil) {
     let message = error ?? editor.suggestion
     guard editor.selecting || !message.isEmpty else {
-      if window.isVisible { window.orderOut(nil) }
+      hide()
       return
     }
     var rect = NSRect.zero
     _ = input.attributes(forCharacterIndex: 0, lineHeightRectangle: &rect)
-    let area =
+    area =
       NSScreen.screens.first { $0.frame.contains(rect.origin) }?.visibleFrame ?? NSScreen.main?
       .visibleFrame ?? rect
     let size = panel.configure(
@@ -43,6 +81,7 @@ private final class Preview {
     let y = max(area.minY, min(area.maxY - size.height, below < area.minY ? rect.maxY + 3 : below))
     window.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
     if !window.isVisible { window.orderFrontRegardless() }
+    updateAnnotation(error == nil ? editor.annotationTarget : nil)
   }
 }
 
@@ -147,7 +186,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
     work?.cancel()
     owner = nil
     editor = Editor(rules: settings.rules, app: editor.app, direct: editor.direct)
-    preview.window.orderOut(nil)
+    preview.hide()
   }
   override func commitComposition(_ sender: Any!) {
     nonisolated(unsafe) let source = sender
