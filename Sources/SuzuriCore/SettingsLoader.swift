@@ -4,15 +4,13 @@ import Foundation
 /// A snapshot spans all three files. A parse error must never mix old rules with new bindings.
 public struct SettingsLoader {
   private let folder: URL
-  private let bundled: URL?
   private var valid: Snapshot?
   private var lastRead: [Stamp]?
   private var resolved: (app: String, settings: Settings)?
   public private(set) var diagnostic: String?
 
-  public init(folder: URL, bundled: URL? = nil) {
+  public init(folder: URL) {
     self.folder = folder
-    self.bundled = bundled
   }
 
   private struct Stamp: Equatable {
@@ -50,8 +48,9 @@ public struct SettingsLoader {
     func stamp(_ name: String) throws -> Stamp? {
       try Stamp.read(folder.appendingPathComponent(name))
     }
-    var kana = try stamp("kana-rule.conf")
-    if kana == nil, let bundled { kana = try Stamp.read(bundled) }
+    guard let kana = try stamp("kana-rule.conf"), kana.size > 0 else {
+      throw ConfigurationError("kana-rule.conf", 1, "Missing or empty file in ~/.config/suzuri")
+    }
     let config = try stamp("config.toml")
     let bindings = try stamp("keybindings.toml")
     let stamps = [kana, config, bindings].compactMap { $0 }
@@ -80,7 +79,8 @@ public struct SettingsLoader {
       diagnostic = String(describing: error)
       if let valid, let settings = try? valid.resolve(app) { return settings }
       // Do not enable learning when the user's privacy settings could not be read.
-      let fallback = bundled.flatMap { try? Rules(String(contentsOf: $0, encoding: .utf8)) }
+      let file = folder.appendingPathComponent("kana-rule.conf")
+      let fallback = try? Rules(String(contentsOf: file, encoding: .utf8))
       var settings = Settings(rules: fallback ?? (try! Rules("")))
       settings.learning = false
       return settings

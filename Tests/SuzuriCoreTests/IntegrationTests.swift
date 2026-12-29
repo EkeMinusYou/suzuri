@@ -95,6 +95,8 @@ func spacing(_ pair: (String, String)) throws {
   defer { try? FileManager.default.removeItem(at: dir) }
   try "spacing = false\n[app.\"my.app\"]\nlearning = false\ndirect = true".write(
     to: dir.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+  try "q,ん".write(
+    to: dir.appendingPathComponent("kana-rule.conf"), atomically: true, encoding: .utf8)
   let url = dir.appendingPathComponent("keybindings.toml")
   try "[composing]\nctrl-w = \"backspace\"".write(to: url, atomically: true, encoding: .utf8)
   let settings = try Settings(folder: dir, app: "my.app")

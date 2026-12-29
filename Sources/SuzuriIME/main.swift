@@ -61,8 +61,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
   private lazy var preview = Preview()
   private var loader = SettingsLoader(
     folder: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-      ".config/suzuri"),
-    bundled: Bundle.main.url(forResource: "kana-rule", withExtension: "conf"))
+      ".config/suzuri"))
   private var error: String? { loader.diagnostic }
   private func refresh(_ input: IMKTextInput) {
     let id = input.bundleIdentifier() ?? ""

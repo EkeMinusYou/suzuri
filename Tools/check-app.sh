@@ -20,6 +20,12 @@ check_property InputMethodConnectionName "${id}_Connection"
 for file in "$binary" "$library"; do
   otool -L "$file" | awk 'NR>1 && $1 !~ /^(@executable_path|@rpath|\/System|\/usr\/lib)\// {print "Unexpected dependency: " $1; exit 1}'
 done
+for setting in kana-rule.conf config.toml keybindings.toml; do
+  if [[ -e "$app/Contents/Resources/$setting" ]]; then
+    echo "Unexpected user setting in app bundle: $setting" >&2
+    exit 1
+  fi
+done
 terms="$app/Contents/Resources/terms.sqlite"
 if [ -f "$terms" ]; then
   test "$(sqlite3 -readonly "$terms" 'PRAGMA quick_check')" = ok

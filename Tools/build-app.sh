@@ -25,9 +25,6 @@ if [ -n "${SUZURI_TERMS:-}" ]; then
   cp "$SUZURI_TERMS" "$resources/terms.sqlite"
   cp .build/SKK-JISYO.L .build/COPYING Tools/index-skk.py "$resources/"
 fi
-if [ -n "${SUZURI_RULES:-}" ]; then
-  cp -L "$SUZURI_RULES" "$resources/kana-rule.conf"
-fi
 # Relocate the build-time Homebrew dependency before signing the outer bundle.
 binary="$root/Contents/MacOS/SuzuriIME"
 dependency=$(otool -L "$binary" | awk '/\/libzstd[.0-9]*dylib / {print $1}')

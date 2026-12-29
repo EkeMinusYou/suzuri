@@ -11,12 +11,7 @@ enum PackageCheck: Error {
       let name = bundle.object(forInfoDictionaryKey: "InputMethodServerControllerClass") as? String,
       NSClassFromString(name) == Controller.self
     else { throw PackageCheck.controller }
-    let rules: Rules
-    if let url = bundle.url(forResource: "kana-rule", withExtension: "conf") {
-      rules = try Rules(String(contentsOf: url, encoding: .utf8))
-    } else {
-      rules = try Rules("")
-    }
+    let rules = try Rules("")
     if let url = bundle.url(forResource: "model", withExtension: "gguf") {
       let decoder = try Decoder(url: url)
       guard try decoder.convert("きょうとではたらく") == "京都で働く" else { throw PackageCheck.conversion }
