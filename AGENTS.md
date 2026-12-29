@@ -1,3 +1,4 @@
 - Respond in Japanese. Keep code comments, commit messages, and PR descriptions in English.
 - Do not preserve backward compatibility unless explicitly requested. Remove obsolete compatibility paths when changing the affected behavior.
 - Commit completed changes proactively in coherent, reviewable units after the relevant checks pass. Keep unrelated changes in separate commits.
+- Do not implement case-specific exceptions unless the user explicitly requests them. Fix the underlying behavior with general rules and use individual examples as regression tests only.
