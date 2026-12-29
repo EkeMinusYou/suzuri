@@ -144,7 +144,7 @@ public final class Store {
     }
   }
   public func record(_ event: Commit, enabled: Bool = true) throws {
-    guard enabled, !event.parts.isEmpty else { return }
+    guard enabled, !event.parts.isEmpty, !event.parts.contains(where: \.transient) else { return }
     var groups = [event.parts]
     if event.parts.count > 1 { groups += event.parts.map { [$0] } }
     if event.parts.count > 2 {
@@ -262,7 +262,7 @@ public final class Store {
       guard let k = sqlite3_column_text(s, 0), let p = sqlite3_column_text(s, 1),
         let v = try? JSONDecoder().decode(Variant.self, from: Data(String(cString: p).utf8))
       else { return }
-      if let reading = unscoped[String(cString: k)] {
+      if let reading = unscoped[String(cString: k)], try !deleted(reading, v.words.joined()) {
         result[reading, default: []].append(v.words.joined())
       }
     }
@@ -288,7 +288,7 @@ public final class Store {
       if let p = sqlite3_column_text(s, 1),
         let v = try? JSONDecoder().decode(Variant.self, from: Data(String(cString: p).utf8))
       {
-        result.append(v)
+        if try !deleted(reading, v.words.joined()) { result.append(v) }
       }
     }
     try run("SELECT word FROM personal WHERE reading=? ORDER BY rowid LIMIT 20", [reading]) { s in

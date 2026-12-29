@@ -102,6 +102,7 @@ public struct Piece: Sendable, Equatable {
   public var range: Range<Int>
   public var reading: String
   public var text: String
+  package var transient = false
   public var fixed: Bool
   public init(range: Range<Int>, reading: String, text: String, fixed: Bool = false) {
     self.range = range

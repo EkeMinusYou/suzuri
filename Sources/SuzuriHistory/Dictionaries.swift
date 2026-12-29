@@ -69,6 +69,10 @@ extension Store {
     }
     return deleted
   }
+  func deleted(_ key: String, _ word: String) throws -> Bool {
+    try !strings("SELECT 1 FROM changes WHERE reading=? AND word=? AND removed=1", [key, word])
+      .isEmpty
+  }
   func contains(_ key: String, _ word: String) throws -> Bool {
     try !strings("SELECT 1 FROM personal WHERE reading=? AND word=?", [key, word]).isEmpty
   }
@@ -110,7 +114,7 @@ extension Store {
     return try importSKK(text, sourceName: additional ? url.lastPathComponent : nil, preserve: true)
   }
   @discardableResult public func importSKK(
-    _ source: String, sourceName: String? = nil, preserve: Bool = false
+    _ source: String, sourceName: String? = nil, preserve: Bool = false, automatic: Bool = false
   ) throws -> Int {
     let id = UUID().uuidString
     var count = 0
@@ -147,7 +151,8 @@ extension Store {
           if sourceName != nil {
             try run("INSERT OR IGNORE INTO entries VALUES(?,?,?,?)", [id] + pair + [note])
           } else {
-            if preserve, try contains(key, word) { continue }
+            if automatic, try deleted(key, word) { continue }
+            if preserve || automatic, try contains(key, word) { continue }
             try run("INSERT OR IGNORE INTO personal VALUES(?,?)", pair)
             if note.isEmpty {
               try run("DELETE FROM personal_notes WHERE reading=? AND word=?", pair)

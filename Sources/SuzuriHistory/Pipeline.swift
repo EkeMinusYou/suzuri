@@ -138,7 +138,11 @@ public actor Pipeline {
       let numeric = Expressions.numbers(reading) { exact($0, app: job.app) }
       let dates = Expressions.dates(reading, formats: settings.dateFormats)
       if !numeric.isEmpty || !dates.isEmpty {
-        let extra = (numeric + dates).map { job.pieces.merged($0) }
+        let extra = (numeric + dates).map { word in
+          var parts = job.pieces.merged(word)
+          parts[0].transient = true
+          return parts
+        }
         result.choices.insert(contentsOf: extra, at: min(1, result.choices.count))
         result.dictionary[reading, default: []] += numeric + dates
       }
@@ -163,7 +167,7 @@ extension Pipeline {
         contentsOfFile: (settings.dictionary as NSString).expandingTildeInPath, encoding: .utf8)
     {
       do {
-        try store?.importSKK(skk)
+        try store?.importSKK(skk, automatic: true)
         imported = settings.dictionary
       } catch {}
     }

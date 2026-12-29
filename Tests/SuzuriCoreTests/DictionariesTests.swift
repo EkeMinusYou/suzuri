@@ -72,3 +72,37 @@ import Testing
   try await predict()
   #expect(e.candidates.contains("第12"))
 }
+
+@Test func deletionAndDynamicLearning() async throws {
+  let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: url) }
+  let db = try Store(url: url)
+  let settings = Settings(rules: try Rules(""))
+  let p = Pipeline(weights: nil, database: url)
+  var editor = Editor(rules: settings.rules)
+  func select(_ reading: String, _ word: String) async throws {
+    for c in ":" + reading { _ = editor.type(c) }
+    _ = editor.act(.space)
+    let job = try #require(editor.request)
+    editor.receive(await p.predict(job, settings: settings), for: job, openingMenu: true)
+    let index = try #require(
+      editor.candidates.firstIndex(of: word), "Missing \(word) in \(editor.candidates)")
+    for _ in 0..<index { _ = editor.act(.space) }
+    guard case .commit(let entry) = editor.act(.enter).first else {
+      Issue.record("Missing commit")
+      return
+    }
+    try db.record(entry)
+  }
+  try db.register("あい", word: "愛")
+  try await select("あい", "愛")
+  #expect(try db.variants("あい", app: "").count > 1)
+  try db.unregister("あい", word: "愛")
+  try db.importSKK("あい /愛/", automatic: true)
+  #expect(try db.variants("あい", app: "").isEmpty)
+  #expect(try db.matches(["あい"], app: "").isEmpty)
+  editor = Editor(rules: settings.rules)
+  try await select(
+    "きょう", try #require(Expressions.dates("きょう", formats: settings.dateFormats).first))
+  #expect(try db.variants("きょう", app: "").isEmpty)
+}
