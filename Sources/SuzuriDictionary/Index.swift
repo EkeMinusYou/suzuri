@@ -48,7 +48,9 @@ private final class Index {
     let start = sqlite3_total_changes(db)
     let source = try String(contentsOf: url, encoding: encoding)
     for line in source.split(separator: "\n") {
-      guard let first = line.first, ("ぁ"..."ん").contains(first), let sep = line.firstIndex(of: " "),
+      guard let first = line.first,
+        ("ぁ"..."ん").contains(first) || (first.isASCII && !first.isWhitespace && first != ";"),
+        let sep = line.firstIndex(of: " "),
         line[sep...].hasPrefix(" /")
       else { continue }
       let key = String(line[..<sep])
