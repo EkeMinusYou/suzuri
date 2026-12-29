@@ -219,6 +219,12 @@ public struct Converter: Sendable {
       var seen = Set<String>()
       proposals = proposals.filter { seen.insert($0.surface).inserted }
       var scores = score(proposals.map(\.surface), reading, context)
+      for word in scores.keys.sorted()
+      where !word.isEmpty && !word.contains(where: { $0.isASCII })
+        && seen.insert(word).inserted
+      {
+        proposals.append(align(word, to: pending) ?? pending.merged(word))
+      }
       // The two renderings of one prediction share its rank in Japanese mode.
       if let localized, let latinAlternative {
         let value = max(

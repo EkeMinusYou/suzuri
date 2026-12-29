@@ -63,3 +63,22 @@ func sharedPrefixesOnlyConsumeTheScoringBudgetOnce() throws {
   #expect(scores.count == words.count)
   #expect(try decoder.convert(reading) == first)
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SUZURI_MODEL"] != nil))
+func beamRanksCompleteOutputsAndPreservesGreedyState() throws {
+  let path = try #require(ProcessInfo.processInfo.environment["SUZURI_MODEL"])
+  let decoder = try Decoder(url: URL(fileURLWithPath: path))
+  let reading = "かける"
+  let context = "壁に絵を"
+  let greedy = try decoder.convert(reading, context: context)
+  let generated = try decoder.beam(reading: reading, context: context)
+  #expect(generated.count == 3)
+  #expect(generated["掛ける"] != nil)
+  let verified = try decoder.scores(generated.keys.sorted(), reading: reading, context: context)
+  for (word, score) in generated {
+    let value = try #require(verified[word])
+    #expect(abs(value - score) < 0.01)
+  }
+  #expect(try decoder.convert(reading, context: context) == greedy)
+  #expect(try decoder.beam(reading: String(repeating: "あ", count: 17), context: "").isEmpty)
+}

@@ -26,6 +26,7 @@ public struct Request: Sendable {
   public var reading: String { pieces.reading }
 }
 public struct Response: Sendable {
+  package var previewOnly = false
   public var exceptions = Set<Int>()
   public var dictionary = [String: [String]]()
   public var choices: [[Piece]]
@@ -233,7 +234,7 @@ public struct Editor: Sendable {
     }
     exceptions.formUnion(result.exceptions)
     if !result.dictionary.isEmpty { dictionary = result.dictionary }
-    choices = valid
+    choices = result.previewOnly ? [] : valid
     guard live && !readingOnly else { return }
     if let first = valid.first { segments = first }
   }

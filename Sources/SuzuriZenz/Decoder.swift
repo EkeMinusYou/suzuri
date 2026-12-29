@@ -196,6 +196,81 @@ public final class Decoder {
     return body
   }
 
+  private func logNormalizer(_ logits: Vector) -> Float {
+    let m = vDSP.maximum(logits)
+    return m + logf(vDSP.sum(vForce.exp(vDSP.add(-m, logits))))
+  }
+
+  /// Expand the same prompt as the greedy pass. A branch owns its KV suffix,
+  /// while Swift arrays share the immutable prefix until the next append.
+  package func beam(reading: String, context: String) throws -> [String: Float] {
+    guard !reading.isEmpty, reading.count <= 16 else { return [:] }
+    let kana = reading.applyingTransform(.hiraganaToKatakana, reverse: false) ?? reading
+    let input = try prompt(tokens("\u{ee00}" + kana + "\u{ee01}"), context: context)
+    guard input.count <= 230 else { return [:] }
+    if promptLength != input.count || !prefix.starts(with: input) || branchScores.isEmpty {
+      _ = try decode(input)
+    }
+    let saved = (cache, prefix, branchScores)
+    defer { (cache, prefix, branchScores) = saved }
+    struct Branch {
+      let state: [KV]
+      let ids: [Int]
+      let logits: Vector
+      let score: Float
+    }
+    let width = 3
+    rewind(to: input.count)
+    var active = [Branch(state: cache, ids: [], logits: branchScores[0], score: 0)]
+    var finished = [String: Float]()
+    for depth in 0...16 {
+      try Task.checkCancellation()
+      var next = [(parent: Int, token: Int, score: Float)]()
+      for (i, branch) in active.enumerated() {
+        var logits = branch.logits
+        let base = branch.score - logNormalizer(logits)
+        if depth > 0,
+          let text = String(bytes: branch.ids.flatMap { model.bytes[$0] }, encoding: .utf8),
+          !text.isEmpty, text.count <= reading.count * 3 + 2,
+          !text.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        {
+          finished[text] = max(finished[text, default: -.infinity], base + logits[3])
+        }
+        guard depth < 16 else { continue }
+        for id in 0...3 { logits[id] = -.infinity }
+        for _ in 0..<width {
+          let (index, value) = vDSP.indexOfMaximum(logits)
+          next.append((i, Int(index), base + value))
+          logits[Int(index)] = -.infinity
+        }
+      }
+      let complete = finished.values.sorted(by: >)
+      let floor = complete.count >= width ? complete[width - 1] : -Float.infinity
+      var children = [Branch]()
+      for step in next.sorted(by: { $0.score > $1.score }).prefix(width) where step.score > floor {
+        try Task.checkCancellation()
+        let parent = active[step.parent]
+        let ids = parent.ids + [step.token]
+        if ids.count < saved.2.count && saved.1.dropFirst(input.count).starts(with: ids) {
+          (cache, prefix) = (saved.0, saved.1)
+          rewind(to: input.count + ids.count)
+          children.append(
+            Branch(state: cache, ids: ids, logits: saved.2[ids.count], score: step.score))
+        } else {
+          cache = parent.state
+          prefix = input + parent.ids
+          let logits = forward(step.token, output: true)
+          children.append(Branch(state: cache, ids: ids, logits: logits, score: step.score))
+        }
+      }
+      if children.isEmpty { break }
+      active = children
+    }
+    let top = finished.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+      .prefix(width)
+    return Dictionary(uniqueKeysWithValues: top.map { ($0.key, $0.value) })
+  }
+
   /// Score complete spellings including EOS. Share the reading and left context
   /// across branches, and bound extra forward passes for interactive typing.
   package func scores(_ words: [String], reading: String, context: String) throws -> [String: Float]
@@ -207,12 +282,12 @@ public final class Decoder {
     guard input.count <= 230, input.count == promptLength, prefix.starts(with: input),
       !branchScores.isEmpty
     else { return [:] }
-    var budget = 16
+    var budget = 32
     var candidates = [(String, [Int])]()
-    for word in words.prefix(8) {
+    for word in words.prefix(12) {
       guard word.count <= 20 else { continue }
       let ids = try tokens(word)
-      guard !ids.isEmpty, ids.count <= budget else { continue }
+      guard !ids.isEmpty, ids.count <= 16 else { continue }
       candidates.append((word, ids))
     }
     guard candidates.count > 1, candidates.first?.0 == words.first else { return [:] }
@@ -238,9 +313,7 @@ public final class Decoder {
       }
       var score: Float = 0
       for (logits, id) in zip(branchScores, ids + [3]) {
-        let m = vDSP.maximum(logits)
-        let sum = vDSP.sum(vForce.exp(vDSP.add(-m, logits)))
-        score += logits[id] - m - logf(sum)
+        score += logits[id] - logNormalizer(logits)
       }
       result[word] = score
     }

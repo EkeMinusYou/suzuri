@@ -50,7 +50,7 @@ public actor Pipeline {
       personal: try? store?.annotation(piece.reading, word: piece.text),
       skk: lexicon?.annotation(piece.reading, word: piece.text))
   }
-  public func predict(_ job: Request, settings: Settings) -> Response {
+  public func predict(_ job: Request, settings: Settings, preview: Bool = false) -> Response {
     guard !Task.isCancelled else { return Response([]) }
     open()
     if !loaded {
@@ -97,19 +97,24 @@ public actor Pipeline {
     guard !Task.isCancelled else { return Response([]) }
     clauses.begin(job.session)
     var scored = false
-    return converter.predict(
+    var result = converter.predict(
       job, learned: learned,
       score: { [decoder] words, kana, context in
-        guard !scored, words.count > 1, kana.count <= 16, let decoder, !Task.isCancelled else {
+        guard !preview, !scored, !words.isEmpty, kana.count <= 16, let decoder, !Task.isCancelled
+        else {
           return [:]
         }
         scored = true
         return clauses.rank(words, reading: kana, context: context) {
-          (try? decoder.scores(words, reading: kana, context: context)) ?? [:]
+          let generated = (try? decoder.beam(reading: kana, context: context)) ?? [:]
+          let ranked = (try? decoder.scores(words, reading: kana, context: context)) ?? [:]
+          return ranked.merging(generated, uniquingKeysWith: max)
         }
       },
       model: { [decoder] kana, context in
         clauses.resolve(kana, context: context) { try? decoder?.convert(kana, context: context) }
       })
+    result.previewOnly = preview
+    return result
   }
 }

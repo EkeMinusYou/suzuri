@@ -460,3 +460,32 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   h.type("ha@")
   #expect(h.doc.body.string == "キョウ Git@Hub ハ" && h.doc.marked == missing)
 }
+
+@MainActor @Test func previewDoesNotFreezeMenuRanking() async throws {
+  var h = try Harness()
+  h.type(":kyp")
+  let request = try #require(h.editor.request)
+  let work = PredictionWork(
+    request,
+    preview: {
+      var response = Response([request.pieces.merged("京")])
+      response.previewOnly = true
+      return response
+    }
+  ) { Response([request.pieces.merged("今日")]) }
+  defer { work.cancel() }
+  let preview: Response = await withCheckedContinuation { continuation in
+    work.deliver = { continuation.resume(returning: $0) }
+  }
+  h.editor.receive(preview, for: request)
+  #expect(h.editor.marked == "京")
+  _ = h.editor.act(.space)
+  let menu = try #require(h.editor.request)
+  h.editor.deferMenu()
+  let ranked: Response = await withCheckedContinuation { continuation in
+    work.deliver = { continuation.resume(returning: $0) }
+    work.requestMenu()
+  }
+  h.editor.receive(ranked, for: menu)
+  #expect(h.editor.candidates.first == "今日")
+}

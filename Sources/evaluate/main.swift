@@ -91,7 +91,7 @@ func evaluate() async throws -> Bool {
         let start = Date()
         _ = editor.type(c)
         if let request = editor.request {
-          let response = await pipeline.predict(request, settings: config)
+          let response = await pipeline.predict(request, settings: config, preview: true)
           editor.receive(response, for: request)
           _ = editor.marked
         }
@@ -100,7 +100,7 @@ func evaluate() async throws -> Bool {
     }
     times.sort()
     print(
-      "conversion p50/p95 ms", times[times.count / 2],
+      "preview p50/p95 ms", times[times.count / 2],
       times[Int(ceil(Double(times.count) * 0.95)) - 1])
   }
 
@@ -151,7 +151,7 @@ func evaluate() async throws -> Bool {
     let start = DispatchTime.now().uptimeNanoseconds
     _ = draft.type(c)
     guard let job = draft.request else { fatalError("Expected an active draft") }
-    draft.receive(await pipeline.predict(job, settings: config), for: job)
+    draft.receive(await pipeline.predict(job, settings: config, preview: true), for: job)
     edits.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
   }
   print(

@@ -136,7 +136,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
     canDefer: Bool = false
   ) -> Bool {
     if editor.selecting, let request = editor.request {
-      let prediction = predictionFor(request)
+      let prediction = predictionFor(request, opening: true)
       if prior?.selecting != true {
         if canDefer {
           editor.deferMenu()
@@ -169,7 +169,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
       let pending = PendingUpdate(request: request, owner: owner)
       predictionFor(request).deliver = { [weak self] response in
         guard let self else { return }
-        self.work = nil
+        if !response.previewOnly { self.work = nil }
         guard let target = self.client(),
           let update = self.draft.prepare({ snapshot in
             pending.prepare(response, editor: &snapshot, to: target)
@@ -186,11 +186,14 @@ final class Controller: IMKInputController, @unchecked Sendable {
     }
     return handled
   }
-  private func predictionFor(_ request: Request) -> PredictionWork {
+  private func predictionFor(_ request: Request, opening: Bool = false) -> PredictionWork {
     if let work, work.matches(request) { return work }
     work?.cancel()
     let config = settings
-    let next = PredictionWork(request) {
+    let light: @Sendable () async -> Response = {
+      await pipeline.predict(request, settings: config, preview: true)
+    }
+    let next = PredictionWork(request, preview: opening ? nil : light) {
       await pipeline.predict(request, settings: config)
     }
     work = next
