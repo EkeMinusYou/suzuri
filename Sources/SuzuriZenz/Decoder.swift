@@ -210,13 +210,13 @@ public final class Decoder {
     var budget = 16
     var candidates = [(String, [Int])]()
     for word in words.prefix(8) {
-      guard word.count <= 20 else { break }
+      guard word.count <= 20 else { continue }
       let ids = try tokens(word)
-      guard !ids.isEmpty, ids.count <= budget else { break }
+      guard !ids.isEmpty, ids.count <= budget else { continue }
       candidates.append((word, ids))
       budget -= ids.count
     }
-    guard candidates.count > 1 else { return [:] }
+    guard candidates.count > 1, candidates.first?.0 == words.first else { return [:] }
     // Visit the branch nearest the greedy output first. A matching prefix
     // retains both its attention state and next-token distribution.
     var result = [String: Float]()

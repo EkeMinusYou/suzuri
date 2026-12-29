@@ -22,7 +22,7 @@ func evaluate() async throws -> Bool {
     ("川にかかる", "はし", "橋"), ("食事に使う", "はし", "箸"), ("美容院で切った", "かみ", "髪"), ("印刷用の", "かみ", "紙"),
     ("", "/GitHub|de/push|suru", "GitHub で push する"),
     ("", "/Swift|de/IME|wotukuru", "Swift で IME を作る"),
-    ("", "kyphaameds", "今日は雨です"), ("", "cp", "ちょう"), ("", "cd", "ちぇん"),
+    ("", "kyphaameds", "今日は雨です"),
   ]
   let additional = [
     ("", "らいしゅうのかいぎはげつようびです", "来週の会議は月曜日です"),
@@ -47,6 +47,15 @@ func evaluate() async throws -> Bool {
     ("景気の", "かいふく", "回復"),
   ]
   var config = Settings(rules: rules)
+  for (keys, expected) in [("cp", "ちょう"), ("cd", "ちぇん")] {
+    var editor = Editor(rules: rules)
+    let text = keys.flatMap { editor.type($0) }.compactMap { effect -> String? in
+      if case .verbatim(let value) = effect { return value }
+      return nil
+    }.joined()
+    print("direct", keys, text)
+    if text != expected || editor.request != nil || editor.active { passed = false }
+  }
   for (cases, minimum) in [(examples, examples.count), (additional, 18)] {
     var top = 0
     var within = 0

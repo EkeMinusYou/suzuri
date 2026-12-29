@@ -97,32 +97,21 @@ public actor Pipeline {
     }
     guard !Task.isCancelled else { return Response([]) }
     clauses.begin(job.session)
-    var result = converter.predict(job, learned: learned) { [decoder] kana, context in
-      clauses.resolve(kana, context: context) { try? decoder?.convert(kana, context: context) }
-    }
-    if let decoder, !Task.isCancelled, !job.pieces.contains(where: { $0.fixed }),
-      reading.allSatisfy({ ("ぁ"..."ゖ").contains($0) || $0 == "ー" }),
-      let first = result.choices.first
-    {
-      // Keep learned choices and the live preview stable. Score the competing
-      // dictionary paths before the candidate window is opened.
-      var seen = Set<String>()
-      let unique = result.choices.filter { seen.insert($0.surface).inserted }
-      let pinned = max(1, learned.count)
-      let alternatives = unique.dropFirst(pinned).filter { $0.surface != reading }
-      if let scores = try? decoder.scores(
-        alternatives.map(\.surface), reading: reading, context: job.context),
-        !scores.isEmpty
-      {
-        let sorted = alternatives.sorted {
-          scores[$0.surface, default: -.infinity] > scores[$1.surface, default: -.infinity]
+    var scored = false
+    var result = converter.predict(
+      job, learned: learned,
+      score: { [decoder] words, kana, context in
+        guard !scored, words.count > 1, kana.count <= 16, let decoder, !Task.isCancelled else {
+          return [:]
         }
-        result.choices = Array(unique.prefix(pinned)) + sorted
-        if first.surface != reading, !result.choices.contains(where: { $0.surface == reading }) {
-          result.choices.append(job.pieces)
+        scored = true
+        return clauses.rank(words, reading: kana, context: context) {
+          (try? decoder.scores(words, reading: kana, context: context)) ?? [:]
         }
-      }
-    }
+      },
+      model: { [decoder] kana, context in
+        clauses.resolve(kana, context: context) { try? decoder?.convert(kana, context: context) }
+      })
     if settings.completion, !Task.isCancelled, let first = result.choices.first {
       let text = first.surface
       let personal = settings.learning ? try? store?.continuation(after: text, app: job.app) : nil

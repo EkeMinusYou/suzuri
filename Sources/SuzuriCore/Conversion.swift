@@ -50,6 +50,8 @@ public struct Converter: Sendable {
   ]
   public init() {}
   private func paths(_ parts: [Piece]) -> [[Piece]] {
+    // A short match alone should not outweigh a contiguous kana reading.
+    let switchCost = 8
     var paths = Array(repeating: [([Piece], Int)](), count: parts.count + 1)
     paths[0] = [([], 0)]
     for i in parts.indices {
@@ -58,38 +60,32 @@ public struct Converter: Sendable {
       var key = ""
       for j in i..<min(i + 24, parts.count) {
         key += parts[j].reading
-        let grammatical = [
-          "です", "ます", "する", "した", "いる", "ある", "から", "まで", "ので", "こと", "ない", "なる", "だけ", "れる", "てる",
-          "でした", "ました",
-        ].contains(key)
-        // Keep a kana path for multi-part endings even when a dictionary
-        // noun spans the stem and the start of the auxiliary.
-        let ending = ["じゃない", "じゃなかった", "ではない", "ではなかった", "されない", "されなかった", "される", "された"].contains(
-          key)
-        let options = key.count == 1 || grammatical || ending ? [] : words[key] ?? []
-        if j > i && options.isEmpty && !ending { continue }
+        let options = key.count == 1 ? [] : words[key] ?? []
+        if j > i && options.isEmpty { continue }
         let src = Array(parts[i...j])
         for (path, score) in best {
-          if ending {
-            paths[j + 1].append((path + src, score + key.count * 6 - 5))
-          } else if i == j {
-            paths[j + 1].append((path + src, score))
+          // Charge for switching between copied kana and dictionary spans.
+          let converted = path.last.map { $0.text != $0.reading }
+          if i == j {
+            paths[j + 1].append((path + src, score - (converted == true ? switchCost : 0)))
           }
-          for (rank, value) in options.prefix(5).enumerated() {
-            // A symbol lookup such as ろー → ρ must cover the full reading.
-            if i != 0 || j + 1 != parts.count,
-              value.unicodeScalars.contains(where: {
-                (0x0370...0x03ff).contains($0.value) || (0x0400...0x04ff).contains($0.value)
-              })
-            {
-              continue
-            }
-            paths[j + 1].append((path + src.merged(value), score + key.count * 6 - 5 - rank))
+          for (rank, value) in options.prefix(5).enumerated() where value != key {
+            let gain = key.count * 6 - 5 - rank - (converted == false ? switchCost : 0)
+            paths[j + 1].append((path + src.merged(value), score + gain))
           }
         }
       }
     }
-    return paths[parts.count].sorted { $0.1 > $1.1 }.prefix(6).map { $0.0 }
+    // Give different boundaries a chance before filling the beam with homophones.
+    var boundaries = Set<[Range<Int>]>()
+    var distinct = [[Piece]]()
+    var others = [[Piece]]()
+    for (path, _) in paths[parts.count].sorted(by: { $0.1 > $1.1 }) {
+      let spans = path.filter { $0.text != $0.reading }.map(\.range)
+      if boundaries.insert(spans).inserted { distinct.append(path) } else { others.append(path) }
+      if distinct.count == 6 { break }
+    }
+    return Array((distinct + others).prefix(6))
   }
 
   private func align(_ output: String, to parts: [Piece]) -> [Piece]? {
@@ -127,7 +123,9 @@ public struct Converter: Sendable {
   }
 
   public func predict(
-    _ job: Request, learned: [Variant] = [], model: (String, String) -> String? = { _, _ in nil }
+    _ job: Request, learned: [Variant] = [],
+    score: ([String], String, String) -> [String: Float] = { _, _, _ in [:] },
+    model: (String, String) -> String? = { _, _ in nil }
   ) -> Response {
     let parts = job.pieces
     if let okuri = job.okuri {
@@ -138,13 +136,20 @@ public struct Converter: Sendable {
         $0.hasSuffix(okuri.suffix) && (dictionary.isEmpty || dictionary.contains($0))
       }
       values += (preferences[okuri.key] ?? []).map { $0 + okuri.suffix }
+      var proposals = [String]()
       if let prediction = model(job.reading, job.context), prediction.hasSuffix(okuri.suffix),
         prediction.count > okuri.suffix.count, !prediction.contains(where: { $0.isASCII }),
         dictionary.isEmpty || dictionary.contains(prediction)
       {
-        values.append(prediction)
+        proposals.append(prediction)
       }
-      values += dictionary
+      proposals += dictionary
+      var unique = Set<String>()
+      proposals = proposals.filter { unique.insert($0).inserted }
+      let scores = score(proposals, job.reading, job.context)
+      values += proposals.sorted {
+        scores[$0, default: -.infinity] > scores[$1, default: -.infinity]
+      }
       values.append(job.reading)
       var seen = Set<String>()
       return Response(values.filter { seen.insert($0).inserted }.map { parts.merged($0) })
@@ -156,18 +161,17 @@ public struct Converter: Sendable {
       guard !pending.isEmpty else { return }
       let reading = pending.reading
       let options = paths(pending)
-      let bareCommand = ["cd", "cp"].contains(String(job.raw)) && job.context.isEmpty
-      let output = model(reading, String((job.context + preferred.surface).suffix(40)))
+      let context = String((job.context + preferred.surface).suffix(40))
+      let output = model(reading, context)
       var best: [Piece]
       var latinAlternative: String?
-      if bareCommand {
-        best = pending
-      } else if let output, output.contains(where: { $0.isASCII && $0.isLetter }),
+      var localized: [Piece]?
+      if let output, output.contains(where: { $0.isASCII && $0.isLetter }),
         !output.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
         output.count <= reading.count * 3 + 2
       {
         latinAlternative = output
-        let localized = pending.count <= 32 ? align(output, to: pending) : nil
+        localized = pending.count <= 32 ? align(output, to: pending) : nil
         best = localized ?? options.first ?? pending
       } else if let output, !output.isEmpty, output.count <= reading.count * 3 + 2,
         !output.contains(where: { $0.isNewline || $0.isASCII })
@@ -179,26 +183,43 @@ public struct Converter: Sendable {
         best = options.first ?? pending
       }
       let original = best
+      var personalized = false
       for i in best.indices {
         if let replacement = preferences[best[i].reading]?.first, !replacement.isEmpty {
+          personalized = true
           best[i].text = replacement
         }
       }
-      alternatives = alternatives.map { $0 + best }
-      if original != best { alternatives.append(preferred + original) }
-      if let latinAlternative, latinAlternative != best.surface {
-        alternatives.append(preferred + pending.merged(latinAlternative))
-      }
-      if bareCommand, let output, !output.isEmpty { alternatives.append(pending.merged(output)) }
-      for i in best.indices where best[i].text != best[i].reading {
-        for word in (words[best[i].reading] ?? []).prefix(3)
-        where word != best[i].text && alternatives.count < 5 {
-          var other = best
+      var proposals = [original]
+      if let latinAlternative { proposals.append(pending.merged(latinAlternative)) }
+      for i in original.indices where original[i].text != original[i].reading {
+        for word in (words[original[i].reading] ?? []).prefix(3) where word != original[i].text {
+          var other = original
           other[i].text = word
-          alternatives.append(preferred + other)
+          proposals.append(other)
         }
       }
-      for option in options where option.surface != best.surface && alternatives.count < 10 {
+      proposals += options
+      proposals.append(pending)
+      var seen = Set<String>()
+      proposals = proposals.filter { seen.insert($0.surface).inserted }
+      var scores = score(proposals.map(\.surface), reading, context)
+      // The two renderings of one prediction share its rank in Japanese mode.
+      if let localized, let latinAlternative {
+        let value = max(
+          scores[localized.surface, default: -.infinity],
+          scores[latinAlternative, default: -.infinity])
+        scores[localized.surface] = value
+        scores[latinAlternative] = value
+      }
+      proposals.sort {
+        scores[$0.surface, default: -.infinity] > scores[$1.surface, default: -.infinity]
+      }
+      if !personalized {
+        best = proposals[0]
+      }
+      alternatives = alternatives.map { $0 + best }
+      for option in proposals where option.surface != best.surface && alternatives.count < 10 {
         alternatives.append(preferred + option)
       }
       preferred += best

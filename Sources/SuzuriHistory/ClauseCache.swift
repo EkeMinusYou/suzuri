@@ -8,11 +8,24 @@ struct ClauseCache {
     let context: String
   }
 
+  private var ranking: (key: Key, words: [String], scores: [String: Float])?
+
+  mutating func rank(
+    _ words: [String], reading: String, context: String, compute: () -> [String: Float]
+  ) -> [String: Float] {
+    let key = Key(reading: reading, context: context)
+    if let ranking, ranking.key == key, ranking.words == words { return ranking.scores }
+    let scores = compute()
+    if !scores.isEmpty { ranking = (key, words, scores) }
+    return scores
+  }
+
   private var session: UUID?
   private var previous = [Key: String]()
   private var current = [Key: String]()
 
   mutating func begin(_ id: UUID) {
+    if session != id { ranking = nil }
     previous = session == id ? current : [:]
     current = [:]
     session = id

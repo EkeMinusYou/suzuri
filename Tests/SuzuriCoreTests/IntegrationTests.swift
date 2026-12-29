@@ -279,3 +279,34 @@ func contextualMenuBeforeAndAfterSpace() async throws {
   #expect(okuri.candidates.prefix(2) == ["書く", "描く"])
   #expect(!okuri.candidates.contains("角"))
 }
+
+@Test(
+  .enabled(
+    if: ProcessInfo.processInfo.environment["SUZURI_MODEL"] != nil
+      && ProcessInfo.processInfo.environment["SUZURI_TERMS"] != nil))
+func explicitConversionDependsOnReading() async throws {
+  let env = ProcessInfo.processInfo.environment
+  let pipeline = Pipeline(
+    weights: env["SUZURI_MODEL"].map { URL(fileURLWithPath: $0) },
+    terms: env["SUZURI_TERMS"].map { URL(fileURLWithPath: $0) })
+  let rules = try Rules("cp,ちょう\ncd,ちぇん\nku,く\nro,ろ\n-,ー\nmf,む")
+  func choices(_ keys: String) async throws -> [String] {
+    var editor = Editor(rules: rules)
+    editor.feed(":" + keys)
+    let job = try #require(editor.request)
+    let response = await pipeline.predict(job, settings: Settings(rules: rules))
+    editor.receive(response, for: job)
+    _ = editor.act(.space)
+    return editor.candidates
+  }
+  for (keys, reading) in [("cp", "ちょう"), ("cd", "ちぇん"), ("kuro-mf", "くろーむ")] {
+    let converted = try await choices(keys)
+    let kana = try await choices(reading)
+    #expect(converted.first == kana.first)
+    #expect(converted.contains(reading))
+  }
+  let loan = try await choices("kuro-mf")
+  #expect(loan.prefix(2) == ["クローム", "Chrome"])
+  #expect(loan.contains("くρむ"))
+  #expect(try await choices("ro-").contains("ρ"))
+}

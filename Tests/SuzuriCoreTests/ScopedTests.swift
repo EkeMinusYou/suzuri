@@ -81,7 +81,7 @@ func allReferenceRulesWorkInPlainInput() throws {
   #expect(text == "ハ")
 }
 
-@Test func loanwordsStayInKanaAndSymbolLookupsStayWhole() throws {
+@Test func loanwordsKeepBothSpellingsAndEmbeddedDictionaryMatches() throws {
   let rules = try Rules("ku,く\nro,ろ\n-,ー\nmf,む\nde,で\nhi,ひ\nra,ら")
   var converter = Converter()
   converter.words["ろー"] = ["ρ", "Ρ"]
@@ -96,14 +96,52 @@ func allReferenceRulesWorkInPlainInput() throws {
     var e = Editor(rules: rules)
     e.feed(":" + keys)
     let job = try #require(e.request)
-    let response = converter.predict(job) { _, _ in output }
+    let response = converter.predict(job, model: { _, _ in output })
     #expect(response.choices.first?.surface == expected)
     #expect(response.choices.contains { $0.surface == output })
-    #expect(!response.choices.contains { $0.surface.contains("ρ") })
-    #expect(!converter.predict(job).choices.contains { $0.surface.contains("ρ") })
+    if job.reading == "くろーむ" {
+      let fallback = converter.predict(job)
+      #expect(fallback.choices.first?.surface == job.reading)
+      #expect(fallback.choices.contains { $0.surface == "くρむ" })
+      #expect(response.choices.contains { $0.surface == "くρむ" })
+    }
   }
   var symbol = Editor(rules: rules)
   symbol.feed(":ro-")
   let job = try #require(symbol.request)
   #expect(converter.predict(job).choices.contains { $0.surface == "ρ" })
+}
+
+@Test func contextCanPromoteAnyDictionaryPath() throws {
+  var e = Editor(rules: try Rules("ka,か\nmi,み"))
+  e.feed("あ:kami")
+  let job = try #require(e.request)
+  var converter = Converter()
+  converter.words["かみ"] = ["紙", "神", "髪"]
+  func predict() -> Response {
+    converter.predict(
+      job,
+      score: { words, reading, context in
+        #expect(words.contains("髪") && words.contains("紙"))
+        #expect(context == "あ" && reading == "かみ")
+        return ["髪": -1, "紙": -5]
+      }, model: { _, _ in "紙" })
+  }
+  #expect(predict().choices.first?.surface == "髪")
+  converter.preferences["かみ"] = ["神"]
+  #expect(predict().choices.first?.surface == "神")
+}
+
+@Test func isolatedShortMatchesRemainSelectableWithoutAModel() throws {
+  let rules = try Rules("")
+  var converter = Converter()
+  converter.words = ["なか": ["中"]]
+  for (reading, candidate) in [("なかよし", "中よし"), ("となかい", "と中い"), ("おおなか", "おお中")] {
+    var editor = Editor(rules: rules)
+    editor.feed(":" + reading)
+    let job = try #require(editor.request)
+    let choices = converter.predict(job).choices.map(\.surface)
+    #expect(choices.first == reading)
+    #expect(choices.contains(candidate))
+  }
 }
