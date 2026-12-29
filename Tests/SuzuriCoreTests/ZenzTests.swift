@@ -51,3 +51,15 @@ func contextChangesDictionaryScores() throws {
     #expect(try decoder.convert("はし", context: context) == best)
   }
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SUZURI_MODEL"] != nil))
+func sharedPrefixesOnlyConsumeTheScoringBudgetOnce() throws {
+  let path = try #require(ProcessInfo.processInfo.environment["SUZURI_MODEL"])
+  let decoder = try Decoder(url: URL(fileURLWithPath: path))
+  let reading = "きょうはあめです"
+  let first = try decoder.convert(reading)
+  let words = [first, first + "か", first + "ね", first + "よ"]
+  let scores = try decoder.scores(words, reading: reading, context: "")
+  #expect(scores.count == words.count)
+  #expect(try decoder.convert(reading) == first)
+}

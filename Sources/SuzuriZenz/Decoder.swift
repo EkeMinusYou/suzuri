@@ -214,19 +214,22 @@ public final class Decoder {
       let ids = try tokens(word)
       guard !ids.isEmpty, ids.count <= budget else { continue }
       candidates.append((word, ids))
-      budget -= ids.count
     }
     guard candidates.count > 1, candidates.first?.0 == words.first else { return [:] }
-    // Visit the branch nearest the greedy output first. A matching prefix
-    // retains both its attention state and next-token distribution.
+    // Always score the current leader, then visit the nearest branch.
+    // Only new forward passes consume the budget.
     var result = [String: Float]()
     while !candidates.isEmpty {
       try Task.checkCancellation()
       let shared = candidates.map {
         zip(prefix.dropFirst(input.count), $0.1).prefix(while: ==).count
       }
-      let length = shared.max()!
-      let (word, ids) = candidates.remove(at: shared.firstIndex(of: length)!)
+      let index = result.isEmpty ? 0 : shared.firstIndex(of: shared.max()!)!
+      let length = shared[index]
+      let (word, ids) = candidates.remove(at: index)
+      let cost = ids.count - length
+      guard cost <= budget else { continue }
+      budget -= cost
       rewind(to: input.count + length)
       branchScores.removeLast(branchScores.count - length - 1)
       for token in ids.dropFirst(length) {
