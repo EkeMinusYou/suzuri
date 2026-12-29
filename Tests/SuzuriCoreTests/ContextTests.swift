@@ -87,3 +87,21 @@ private func phrase(_ prior: String, _ word: String, app: String = "test") throw
   try db.reset()
   #expect(try reopened.continuation(after: prefix, app: "test") == nil)
 }
+
+@Test func modelCacheKeysIncludeContextAndSession() {
+  var cache = ClauseCache()
+  let session = UUID()
+  cache.begin(session)
+  let first = cache.resolve("はし", context: "川の") { "橋" }
+  cache.begin(session)
+  let same = cache.resolve("はし", context: "川の") {
+    Issue.record("Recomputed unchanged clause")
+    return nil
+  }
+  let changed = cache.resolve("はし", context: "食事の") { "箸" }
+  #expect(same == first && changed == "箸")
+  cache.begin(UUID())
+  let missing = cache.resolve("はし", context: "川の") { nil }
+  let retried = cache.resolve("はし", context: "川の") { "はし" }
+  #expect(missing == nil && retried == "はし")
+}

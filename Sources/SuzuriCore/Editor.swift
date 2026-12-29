@@ -65,7 +65,7 @@ private struct Menu: Sendable {
 }
 
 public struct Editor: Sendable {
-  private let session = UUID()
+  private var session = UUID()
   private var generation = 0
   public var rules: Rules
   public var app: String
@@ -199,11 +199,27 @@ public struct Editor: Sendable {
     strokes.replaceSubrange(range, with: replacement)
     cursor = range.lowerBound + replacement.count
     choices = []
-    segments = parsed()
+    let fresh = parsed()
+    // Preserve the visible prefix only up to an unchanged clause boundary. The
+    // next request always uses parsed readings, not this provisional display.
+    if live, script == nil,
+      let separator = fresh.lastIndex(where: {
+        $0.range.lowerBound <= range.lowerBound
+          && ($0.fixed || ["、", "。", "！", "？", " "].contains($0.text))
+      }),
+      let end = segments.firstIndex(where: {
+        $0.range.upperBound == fresh[separator].range.lowerBound
+      })
+    {
+      segments = Array(segments[...end]) + fresh[separator...]
+    } else {
+      segments = fresh
+    }
     invalidate()
     if strokes.isEmpty { manual = false }
   }
   private mutating func clear() {
+    session = UUID()
     strokes = []
     cursor = 0
     locked = []

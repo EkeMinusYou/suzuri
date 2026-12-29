@@ -116,3 +116,20 @@ for count in [64, 256, 512] {
   }
   print("edit", count, "strokes, median ms", times.sorted()[6], "checksum", sink.bytes)
 }
+
+// Repeatedly extend the last clause without changing the preceding clauses.
+var draft = Editor(rules: rules)
+for c in "しりょうをかくにんして、へんこうをほぞんしてから、てすとをじっこうして、githubde" {
+  _ = draft.type(c)
+}
+var edits = [Double]()
+for c in "pushsuru" {
+  let start = DispatchTime.now().uptimeNanoseconds
+  _ = draft.type(c)
+  guard let job = draft.request else { fatalError("Expected an active draft") }
+  draft.receive(await pipeline.predict(job, settings: config), for: job)
+  edits.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
+}
+print(
+  "clause edits", draft.marked, "first ms", edits[0], "remaining median ms",
+  edits.dropFirst().sorted()[3])

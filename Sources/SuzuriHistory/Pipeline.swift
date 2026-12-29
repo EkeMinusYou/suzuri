@@ -5,6 +5,7 @@ import SuzuriZenz
 public actor Pipeline {
   private var lexicon: Lexicon?
   private let terms: URL?
+  private var clauses = ClauseCache()
   private var decoder: Decoder?
   private var store: Store?
   private let database: URL?
@@ -29,6 +30,7 @@ public actor Pipeline {
     store = try? Store(url: database)
   }
   public func save(_ events: [Effect], enabled: Bool, completion: Bool = true) {
+    clauses = ClauseCache()
     for event in events {
       switch event {
       case .commit(let entry) where enabled:
@@ -58,6 +60,7 @@ public actor Pipeline {
         imported = settings.dictionary
       } catch {}
     }
+    guard !Task.isCancelled else { return Response([]) }
     var converter = Converter()
     if let store {
       try? store.refreshEpoch()
@@ -96,9 +99,10 @@ public actor Pipeline {
         converter.words[key] = options + (converter.words[key] ?? [])
       }
     }
+    guard !Task.isCancelled else { return Response([]) }
+    clauses.begin(job.session)
     var result = converter.predict(job, learned: learned) { [decoder] kana, context in
-      guard !Task.isCancelled else { return nil }
-      return try? decoder?.convert(kana, context: context)
+      clauses.resolve(kana, context: context) { try? decoder?.convert(kana, context: context) }
     }
     if settings.completion, !Task.isCancelled, let first = result.choices.first {
       let text = first.surface

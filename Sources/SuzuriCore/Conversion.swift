@@ -219,6 +219,7 @@ public struct Converter: Sendable {
       pending = []
     }
     for p in parts {
+      if Task.isCancelled { return Response([]) }
       if pending.count >= 96 { flush() }
       if !p.fixed
         && p.reading.unicodeScalars.allSatisfy({
@@ -233,6 +234,7 @@ public struct Converter: Sendable {
       }
     }
     flush()
+    if Task.isCancelled { return Response([]) }
     var ranked = [[Piece]]()
     var exceptions = Set<Int>()
     for v in learned {
