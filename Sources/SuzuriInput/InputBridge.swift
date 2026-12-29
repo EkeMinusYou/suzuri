@@ -105,8 +105,7 @@ public struct PendingUpdate {
     -> InputBridge?
   {
     guard ObjectIdentifier(input as AnyObject) == client,
-      let current = editor.request, current.session == request.session,
-      current.generation == request.generation,
+      editor.isCurrent(request),
       range.location != NSNotFound, range.length > 0, input.markedRange() == range
     else { return nil }
     let selection = input.selectedRange()

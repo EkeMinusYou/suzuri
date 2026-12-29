@@ -122,7 +122,10 @@ extension Editor {
       default: break
       }
     }
-    if active { client.mark(marked, selection: utf16Selection) }
+    if active {
+      let display = presentation
+      client.mark(display.text, selection: display.selection)
+    }
     return true
   }
 }

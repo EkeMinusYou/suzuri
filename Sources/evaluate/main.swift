@@ -85,3 +85,34 @@ for enabled in [false, true] {
     "completion", enabled, "p50/p95 ms", times[times.count / 2],
     times[Int(ceil(Double(times.count) * 0.95)) - 1])
 }
+
+// Measure synchronous editing separately from the asynchronous model and IMK.
+struct Sink: TextClient {
+  var bytes = 0
+  mutating func insert(_ text: String) { bytes += text.utf8.count }
+  mutating func mark(_ text: String, selection: NSRange) {
+    bytes += text.utf8.count + selection.location
+  }
+}
+
+for count in [64, 256, 512] {
+  var editor = Editor(rules: rules)
+  var sink = Sink()
+  for c in String(repeating: "kypSwift", count: count / 8) { _ = editor.type(c) }
+  let original = editor.raw
+  var times = [Double]()
+  for _ in 0..<12 {
+    let start = DispatchTime.now().uptimeNanoseconds
+    for action in [Action.home, .right, .delete, .end] {
+      let effects = editor.act(action)
+      editor.deliver(effects, to: &sink)
+    }
+    _ = editor.act(.home)
+    _ = editor.act(.right)
+    let effects = editor.type("y")
+    editor.deliver(effects, to: &sink)
+    precondition(editor.raw == original)
+    times.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
+  }
+  print("edit", count, "strokes, median ms", times.sorted()[6], "checksum", sink.bytes)
+}

@@ -1,0 +1,38 @@
+import Foundation
+import Testing
+
+@testable import SuzuriCore
+
+@Test func longMixedLayoutAndMidpointEdit() throws {
+  var e = Editor(rules: try Rules(""))
+  let group = "👩‍💻今日はSwiftで"
+  let rendered = "👩‍💻今日は Swift で"
+  let input = String(repeating: group, count: 32)
+  e.feed(input)
+  #expect(e.marked == String(repeating: rendered, count: 32))
+  _ = e.act(.home)
+  for _ in 0..<(group.count * 16) { _ = e.act(.right) }
+  #expect(e.utf16Selection == NSRange(location: rendered.utf16.count * 16, length: 0))
+  _ = e.act(.delete)
+  #expect(
+    e.marked == String(repeating: rendered, count: 16) + String(rendered.dropFirst())
+      + String(repeating: rendered, count: 15))
+  e.feed("👩‍💻")
+  #expect(e.raw == input)
+  #expect(e.utf16Selection.location == rendered.utf16.count * 16 + 5)
+}
+
+@Test func protectedPiecesSurviveLateResponses() throws {
+  var e = try editor()
+  e.feed("/" + String(repeating: "raw", count: 100))
+  _ = e.act(.enter)
+  e.feed("kyp")
+  let job = try #require(e.request)
+  var wrong = job.pieces
+  wrong[159].text = "x"
+  let correct = Array(job.pieces.prefix(300)) + Array(job.pieces.dropFirst(300)).merged("今日")
+  e.receive(Response([wrong, correct]), for: job)
+  #expect(e.marked == String(repeating: "raw", count: 100) + " 今日")
+  _ = e.act(.space)
+  #expect(!e.candidates.contains(where: { $0.contains("x") }))
+}

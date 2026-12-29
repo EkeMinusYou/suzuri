@@ -89,13 +89,17 @@ public struct Editor: Sendable {
   public var selected: Int { menu?.index ?? 0 }
   public var pieces: [Piece] { menu?.preview ?? segments }
   public var marked: String { render(pieces).text }
-  public var utf16Selection: NSRange {
+  public var utf16Selection: NSRange { presentation.selection }
+  var presentation: (text: String, selection: NSRange) {
     let layout = render(pieces)
     let end = layout.positions[menu?.target.upperBound ?? cursor] ?? layout.text.count
     let start = menu.flatMap { layout.positions[$0.target.lowerBound] } ?? end
     let location = layout.text.prefix(start).utf16.count
-    return NSRange(
-      location: location, length: max(0, layout.text.prefix(end).utf16.count - location))
+    return (
+      layout.text,
+      NSRange(
+        location: location, length: max(0, layout.text.prefix(end).utf16.count - location))
+    )
   }
   public var caret: Int {
     let pos = menu?.target.upperBound ?? cursor
@@ -109,15 +113,23 @@ public struct Editor: Sendable {
       raw: strokes.map(\.char),
       context: context, app: app)
   }
+  public func isCurrent(_ job: Request) -> Bool {
+    job.session == session && job.generation == generation && !selecting && active && !abbrev
+      && !direct && script == nil
+  }
   public mutating func receive(_ result: Response, for job: Request) {
-    guard job.session == session, job.generation == generation, !selecting, active else { return }
+    guard isCurrent(job) else { return }
+    let protected = job.pieces.filter(\.fixed)
     let valid = result.choices.filter { parts in
       var start = 0
+      var fixed = protected.makeIterator()
+      var next = fixed.next()
       for p in parts {
         guard p.range.lowerBound == start, !p.range.isEmpty, !p.text.isEmpty else { return false }
+        if p == next { next = fixed.next() }
         start = p.range.upperBound
       }
-      return start == strokes.count && job.pieces.filter(\.fixed).allSatisfy { parts.contains($0) }
+      return start == strokes.count && next == nil
     }
     exceptions.formUnion(result.exceptions)
     if !result.dictionary.isEmpty { dictionary = result.dictionary }
@@ -239,7 +251,9 @@ public struct Editor: Sendable {
     if selecting { accept() }
     var effects = [Effect]()
     if autoCommit && !abbrev && cursor == strokes.count && !"」』）》】”’。！？".contains(ch) {
-      let tail = marked.reversed().drop(while: { "」』）》】”’".contains($0) }).first
+      let tail = segments.reversed().lazy.flatMap { $0.text.reversed() }.first {
+        !"」』）》】”’".contains($0)
+      }
       if let tail, "。！？".contains(tail), !")!?.".contains(ch) { effects = commit() }
     }
     edit(cursor..<cursor, [Stroke(char: ch, literal: abbrev)])

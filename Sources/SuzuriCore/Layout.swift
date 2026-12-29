@@ -1,50 +1,64 @@
 import Foundation
 
 struct Layout {
-  private static let pattern =
-    #"https?://[a-zA-Z0-9./_~:?&=%+#-]+|[0-9]+(?:[.][0-9]+)?[a-zA-Z]*|[a-zA-Z]+[a-zA-Z0-9_]*|[ぁ-ゖゝゞァ-ヺーヽヾ一-鿿々]+"#
-  private static let regex = try! NSRegularExpression(pattern: pattern)
+  private static let regex = try! NSRegularExpression(
+    pattern:
+      #"https?://[a-zA-Z0-9./_~:?&=%+#-]+|[0-9]+(?:[.][0-9]+)?[a-zA-Z]*|[a-zA-Z]+[a-zA-Z0-9_]*|[ぁ-ゖゝゞァ-ヺーヽヾ一-鿿々]+"#
+  )
   var positions = [0: 0]
   var spaces = Set<Int>()
   var text = ""
-  init(_ pieces: [Piece], spacing: Bool, exceptions: Set<Int>) {
-    let chars = Array(pieces.surface)
-    var index = 0
+
+  // Keep these offsets in the regex engine's UTF-16 units until the rendering pass.
+  private static func boundaries(_ source: String) -> Set<Int> {
     var gaps = Set<Int>()
-    if spacing {
-      let source = String(chars)
-      var previousEnd = 0
-      var last = ""
-      for match in Self.regex.matches(in: source, range: NSRange(source.startIndex..., in: source))
+    var previousEnd = 0
+    var last: Substring = ""
+    for match in regex.matches(in: source, range: NSRange(location: 0, length: source.utf16.count))
+    {
+      guard let r = Range(match.range, in: source) else { continue }
+      let word = source[r]
+      if match.range.location == previousEnd, let a = last.first, let b = word.first,
+        a.isASCII != b.isASCII, !a.isNumber, !b.isNumber,
+        !(last.hasSuffix("生成") && word == "AI"), !(last == "Web" && word.hasPrefix("サイト"))
       {
-        guard let r = Range(match.range, in: source) else { continue }
-        let word = String(source[r])
-        let start = source.distance(from: source.startIndex, to: r.lowerBound)
-        if start == previousEnd, let a = last.first, let b = word.first, a.isASCII != b.isASCII,
-          !a.isNumber, !b.isNumber,
-          !(last.hasSuffix("生成") && word == "AI"), !(last == "Web" && word.hasPrefix("サイト"))
-        {
-          gaps.insert(start)
-        }
-        last = word
-        previousEnd = start + word.count
+        gaps.insert(match.range.location)
       }
+      last = word
+      previousEnd = NSMaxRange(match.range)
     }
+    return gaps
+  }
+
+  init(_ pieces: [Piece], spacing: Bool, exceptions: Set<Int>) {
+    let gaps = spacing ? Self.boundaries(pieces.surface) : []
+    var offset = 0
+    var position = 0
+    positions.reserveCapacity((pieces.last?.range.upperBound ?? 0) + 1)
     for piece in pieces {
       let lower = piece.range.lowerBound
       let count = piece.text.count
-      let start = text.count
-      for (i, c) in piece.text.enumerated() {
-        let boundary = lower + i * piece.range.count / max(1, count)
-        if gaps.contains(index) && !exceptions.contains(boundary) {
-          text.append(" ")
-          spaces.insert(boundary)
+      let start = position
+      if gaps.isEmpty {
+        text += piece.text
+        position += count
+      } else {
+        for (i, c) in piece.text.enumerated() {
+          if gaps.contains(offset) {
+            let boundary = lower + i * piece.range.count / max(1, count)
+            if !exceptions.contains(boundary) {
+              text.append(" ")
+              position += 1
+              spaces.insert(boundary)
+            }
+          }
+          text.append(c)
+          offset += c.utf16.count
+          position += 1
         }
-        text.append(c)
-        index += 1
       }
       for i in 1...piece.range.count {
-        positions[lower + i] = start + (text.count - start) * i / piece.range.count
+        positions[lower + i] = start + (position - start) * i / piece.range.count
       }
     }
   }
