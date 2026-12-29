@@ -48,6 +48,7 @@ private struct Delta: Codable {
   let app: String
   let keys: [[String]]
   let amount: Int
+  let phrase: String?
 }
 
 /// Use on a single executor. Each event and its aggregates share one transaction.
@@ -70,6 +71,12 @@ public final class Store {
     )
     try run(
       "CREATE TABLE IF NOT EXISTS personal(reading TEXT,word TEXT, PRIMARY KEY(reading,word))")
+    try run(
+      """
+      CREATE TABLE IF NOT EXISTS continuations(
+        app TEXT NOT NULL, phrase TEXT NOT NULL, uses INTEGER NOT NULL,
+        PRIMARY KEY(app,phrase)) WITHOUT ROWID
+      """)
     try run("CREATE TABLE IF NOT EXISTS epoch(value TEXT)")
     try run("INSERT INTO epoch SELECT '0' WHERE NOT EXISTS(SELECT 1 FROM epoch)")
     generation = try epoch()
@@ -122,6 +129,19 @@ public final class Store {
     }
   }
   private func apply(_ delta: Delta, _ sign: Int) throws {
+    guard delta.amount == 1 || delta.amount == 5 else { throw Failure.corrupt }
+    if let phrase = delta.phrase {
+      if sign > 0 {
+        try run(
+          "INSERT INTO continuations VALUES(?,?,1) ON CONFLICT DO UPDATE SET uses=uses+1",
+          [delta.app, phrase])
+      } else {
+        try run(
+          "UPDATE continuations SET uses=uses-1 WHERE app=? AND phrase=?", [delta.app, phrase])
+        try run(
+          "DELETE FROM continuations WHERE app=? AND phrase=? AND uses<=0", [delta.app, phrase])
+      }
+    }
     for pair in delta.keys {
       guard pair.count == 2 else { throw Failure.corrupt }
       try run(
@@ -129,7 +149,47 @@ public final class Store {
         [pair[0], delta.app, pair[1], String(sign * delta.amount)])
     }
   }
-  public func record(_ event: Commit, enabled: Bool = true) throws {
+  // Keep identifiers, numbers and URLs out of automatic continuations.
+  private static func reusable(_ text: String) -> Bool {
+    (5...64).contains(text.count)
+      && text.unicodeScalars.allSatisfy { s in
+        (0x3041...0x3096).contains(s.value) || (0x30a1...0x30fa).contains(s.value)
+          || (0x4e00...0x9fff).contains(s.value) || "ー々。、！？".unicodeScalars.contains(s)
+      }
+  }
+
+  func continuation(after prefix: String, app: String) throws -> String? {
+    guard !app.isEmpty, (3..<64).contains(prefix.count), let last = prefix.last,
+      !"。！？".contains(last)
+    else { return nil }
+    // A range over the compound primary key keeps reads local to this app and prefix.
+    var best = ""
+    var total = 0.0
+    var highest = 0.0
+    var rows = 0
+    try run(
+      """
+      SELECT phrase,uses FROM continuations
+      WHERE app=? AND phrase>=? AND phrase<? LIMIT 65
+      """, [app, prefix, prefix + "\u{10ffff}"]
+    ) { row in
+      guard let raw = sqlite3_column_text(row, 0) else { throw Failure.corrupt }
+      let phrase = String(cString: raw)
+      rows += 1
+      let count = sqlite3_column_double(row, 1)
+      guard count > 0, phrase.hasPrefix(prefix) else { throw Failure.corrupt }
+      total += count
+      if count > highest {
+        highest = count
+        best = phrase
+      }
+    }
+    guard rows <= 64, highest >= 2, highest * 3 >= total * 2 else { return nil }
+    let tail = String(best.dropFirst(prefix.count).prefix(20))
+    return tail.isEmpty ? nil : tail
+  }
+
+  public func record(_ event: Commit, enabled: Bool = true, completion: Bool = true) throws {
     guard enabled, !event.parts.isEmpty else { return }
     var groups = [event.parts]
     if event.parts.count > 1 { groups += event.parts.map { [$0] } }
@@ -155,7 +215,8 @@ public final class Store {
       let variant = Variant(reading: key, text: term)
       keys.append(["english/" + key, String(decoding: try encoder.encode(variant), as: UTF8.self)])
     }
-    let delta = Delta(app: event.app, keys: keys, amount: event.manual ? 5 : 1)
+    let phrase = completion && !event.app.isEmpty && Self.reusable(event.text) ? event.text : nil
+    let delta = Delta(app: event.app, keys: keys, amount: event.manual ? 5 : 1, phrase: phrase)
     let block = try Block.pack(JSONEncoder().encode(delta))
     try transaction {
       guard try generation == epoch() else { return }
@@ -186,6 +247,7 @@ public final class Store {
     try transaction {
       try run("DELETE FROM scores")
       try run("DELETE FROM events")
+      try run("DELETE FROM continuations")
       try run("UPDATE epoch SET value=?", [next])
     }
     generation = next

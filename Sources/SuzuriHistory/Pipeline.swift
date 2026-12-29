@@ -28,12 +28,12 @@ public actor Pipeline {
       attributes: [.posixPermissions: 0o700])
     store = try? Store(url: database)
   }
-  public func save(_ events: [Effect], enabled: Bool) {
+  public func save(_ events: [Effect], enabled: Bool, completion: Bool = true) {
     for event in events {
       switch event {
       case .commit(let entry) where enabled:
         open()
-        try? store?.record(entry)
+        try? store?.record(entry, completion: completion)
       case .undo(let id, _):
         open()
         try? store?.undo(id)
@@ -101,7 +101,9 @@ public actor Pipeline {
       return try? decoder?.convert(kana, context: context)
     }
     if settings.completion, !Task.isCancelled, let first = result.choices.first {
-      result.completion = completion.predict(first.surface)
+      let text = first.surface
+      let personal = settings.learning ? try? store?.continuation(after: text, app: job.app) : nil
+      result.completion = personal ?? completion.predict(text)
     }
     return result
   }

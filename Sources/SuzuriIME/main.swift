@@ -93,10 +93,11 @@ final class Controller: IMKInputController, @unchecked Sendable {
       })
     else { return }
     let enabled = settings.learning
+    let completion = settings.completion
     let previous = pendingSave
     pendingSave = Task {
       await previous?.value
-      await pipeline.save(events, enabled: enabled)
+      await pipeline.save(events, enabled: enabled, completion: completion)
     }
   }
   private func update(_ input: IMKTextInput, _ effects: [Effect], prior: Editor? = nil) -> Bool {
