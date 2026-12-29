@@ -15,7 +15,8 @@ guard args.count > 2 else {
 let rules = try Rules(String(contentsOfFile: args[1], encoding: .utf8))
 var editor = Editor(rules: rules)
 let pipeline = Pipeline(
-  weights: ProcessInfo.processInfo.environment["SUZURI_MODEL"].map { URL(fileURLWithPath: $0) })
+  weights: ProcessInfo.processInfo.environment["SUZURI_MODEL"].map { URL(fileURLWithPath: $0) },
+  terms: ProcessInfo.processInfo.environment["SUZURI_TERMS"].map { URL(fileURLWithPath: $0) })
 for key in args.dropFirst(2) {
   let events: [Effect]
   if key.first == "<", key.last == ">",

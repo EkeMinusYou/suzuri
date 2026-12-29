@@ -3,6 +3,8 @@ import SuzuriCore
 import SuzuriZenz
 
 public actor Pipeline {
+  private var lexicon: Lexicon?
+  private let terms: URL?
   private var decoder: Decoder?
   private var store: Store?
   private let database: URL?
@@ -10,7 +12,8 @@ public actor Pipeline {
   private var loaded = false
   private let completion = Completion()
   private var imported = ""
-  public init(weights: URL?, database: URL? = nil) {
+  public init(weights: URL?, database: URL? = nil, terms: URL? = nil) {
+    self.terms = terms
     self.weights = weights
     self.database = database
   }
@@ -43,6 +46,7 @@ public actor Pipeline {
     open()
     if !loaded {
       loaded = true
+      if let terms { lexicon = Lexicon(terms) }
       if let weights { decoder = try? Decoder(url: weights) }
     }
     if !settings.dictionary.isEmpty, imported != settings.dictionary,
@@ -56,6 +60,7 @@ public actor Pipeline {
     }
     var converter = Converter()
     let reading = converter.reading(job)
+    lexicon?.add(reading, to: &converter.words)
     let learned = (try? store?.variants(reading, app: job.app)) ?? []
     for key in Set(learned.flatMap(\.readings) + [reading]) {
       let options = (try? store?.variants(key, app: job.app)) ?? []

@@ -15,7 +15,8 @@ private struct Client: TextClient {
 
 private let pipeline = Pipeline(
   weights: Bundle.main.url(forResource: "model", withExtension: "gguf"),
-  database: Pipeline.developmentDatabase)
+  database: Pipeline.developmentDatabase,
+  terms: Bundle.main.url(forResource: "terms", withExtension: "sqlite"))
 
 @MainActor
 private final class Preview {
@@ -72,7 +73,16 @@ final class Controller: IMKInputController, @unchecked Sendable {
     let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
       ".config/suzuri-dev")
     do {
-      settings = try Settings(folder: folder, app: id)
+      var next = try Settings(folder: folder, app: id)
+      if !FileManager.default.fileExists(
+        atPath: folder.appendingPathComponent("kana-rule.conf").path),
+        let url = Bundle.main.url(forResource: "kana-rule", withExtension: "conf")
+      {
+        let symbols = next.rules.symbols
+        next.rules = try Rules(String(contentsOf: url, encoding: .utf8))
+        next.rules.symbols = symbols
+      }
+      settings = next
       error = nil
     } catch { self.error = String(describing: error) }
     if !focused || editor.app != id {

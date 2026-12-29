@@ -6,7 +6,9 @@ guard CommandLine.arguments.count == 3 else {
   print("evaluate model.gguf kana-rule.conf")
   exit(2)
 }
-let pipeline = Pipeline(weights: URL(fileURLWithPath: CommandLine.arguments[1]))
+let pipeline = Pipeline(
+  weights: URL(fileURLWithPath: CommandLine.arguments[1]),
+  terms: ProcessInfo.processInfo.environment["SUZURI_TERMS"].map { URL(fileURLWithPath: $0) })
 let rules = try Rules(String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8))
 let examples = [
   ("", "きょうはあめです", "今日は雨です"), ("", "きょうとではたらく", "京都で働く"), ("", "あしたははれです", "明日は晴れです"),

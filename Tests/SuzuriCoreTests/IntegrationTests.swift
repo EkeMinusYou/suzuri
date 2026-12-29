@@ -129,3 +129,13 @@ func spacing(_ pair: (String, String)) throws {
   #expect(event.text == "お世話に" && event.parts.surface == "お世話に")
   #expect(e.context == "お世話に")
 }
+
+@Test func acronymsInsideKana() throws {
+  let rules = try Rules("ka,か\ni,い\nmo,も\nno,の\nsu,す\nta,た")
+  for (keys, expected) in [("kaimono", "かいもの"), ("suita", "すいた"), ("kaitai", "かいたい")] {
+    var e = Editor(rules: rules)
+    e.feed(keys)
+    let job = try #require(e.request)
+    #expect(Converter().reading(job) == expected)
+  }
+}

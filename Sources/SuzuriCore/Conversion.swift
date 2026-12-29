@@ -77,8 +77,19 @@ public struct Converter: Sendable {
         for c in job.raw[i..<range.upperBound].prefix(32) {
           guard c.isASCII && c.isLetter else { break }
           token.append(c)
-          if english.contains(token.lowercased())
-            || (command && ["cd", "cp", "ls", "mv", "cat", "rm"].contains(token))
+          guard english.contains(token.lowercased()) || command else { continue }
+          let commandWord =
+            command && i == range.lowerBound && i + token.count == range.upperBound
+            && ["cd", "cp", "ls", "mv", "cat", "rm"].contains(token)
+          // Avoid splitting a kana syllable to extract a short English acronym.
+          let short = token.count <= 3 && token == token.lowercased()
+          let aligned =
+            !short
+            || (job.pieces.contains { $0.range.lowerBound == i }
+              && job.pieces.contains { $0.range.upperBound == i + token.count })
+          let ambiguous = ["ai", "ui"].contains(token) && !command
+          if english.contains(token.lowercased()) && aligned && !ambiguous
+            || commandWord
           {
             match = token
           }
@@ -114,18 +125,43 @@ public struct Converter: Sendable {
       var key = ""
       for j in i..<min(i + 24, parts.count) {
         key += parts[j].reading
-        let options = words[key] ?? []
+        let grammatical = [
+          "です", "ます", "する", "した", "いる", "ある", "から", "まで", "ので", "こと", "ない", "なる", "だけ", "れる", "てる",
+          "でした", "ました",
+        ].contains(key)
+        let options = key.count == 1 || grammatical ? [] : words[key] ?? []
         if j > i && options.isEmpty { continue }
         let src = Array(parts[i...j])
         for (path, score) in best {
           if i == j { paths[j + 1].append((path + src, score)) }
           for (rank, value) in options.prefix(5).enumerated() {
-            paths[j + 1].append((path + src.merged(value), score + key.count * 8 - 1 - rank))
+            paths[j + 1].append((path + src.merged(value), score + key.count * 6 - 5 - rank))
           }
         }
       }
     }
     return paths[parts.count].sorted { $0.1 > $1.1 }.prefix(6).map { $0.0 }
+  }
+
+  private func align(_ output: String, to parts: [Piece]) -> [Piece]? {
+    let chars = Array(output)
+    var paths = [0: [0: [Piece]()]]
+    for i in parts.indices {
+      guard let starts = paths.removeValue(forKey: i) else { continue }
+      var key = ""
+      for j in i..<min(parts.count, i + 16) {
+        key += parts[j].reading
+        let values = [key] + (words[key] ?? [])
+        for (offset, path) in starts {
+          for value in values where chars[offset...].starts(with: value) {
+            let end = offset + value.count
+            if let other = paths[j + 1]?[end], other.count <= path.count + 1 { continue }
+            paths[j + 1, default: [:]][end] = path + Array(parts[i...j]).merged(value)
+          }
+        }
+      }
+    }
+    return paths[parts.count]?[chars.count]
   }
 
   public func predict(
@@ -139,16 +175,31 @@ public struct Converter: Sendable {
       guard !pending.isEmpty else { return }
       let reading = pending.reading
       let options = paths(pending)
+      let bareCommand = ["cd", "cp"].contains(String(job.raw)) && job.context.isEmpty
       let output = model(reading, String((job.context + preferred.surface).suffix(40)))
       let best: [Piece]
-      if let output, !output.isEmpty, output.count <= reading.count * 3 + 2,
+      if bareCommand {
+        best = pending
+
+      } else if let output, !output.isEmpty, output.count <= reading.count * 3 + 2,
         !output.contains(where: { $0.isNewline || $0.isASCII })
       {
-        best = options.first { $0.surface == output } ?? pending.merged(output)
+        best =
+          options.first { $0.surface == output } ?? align(output, to: pending)
+          ?? pending.merged(output)
       } else {
         best = options.first ?? pending
       }
       alternatives = alternatives.map { $0 + best }
+      if bareCommand, let output, !output.isEmpty { alternatives.append(pending.merged(output)) }
+      for i in best.indices where best[i].text != best[i].reading {
+        for word in (words[best[i].reading] ?? []).prefix(3)
+        where word != best[i].text && alternatives.count < 5 {
+          var other = best
+          other[i].text = word
+          alternatives.append(preferred + other)
+        }
+      }
       for option in options where option.surface != best.surface && alternatives.count < 10 {
         alternatives.append(preferred + option)
       }
