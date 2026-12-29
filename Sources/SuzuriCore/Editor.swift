@@ -171,7 +171,7 @@ public struct Editor: Sendable {
       && active && !abbrev
       && !direct && script == nil
   }
-  public mutating func receive(_ result: Response, for job: Request) {
+  public mutating func receive(_ result: Response, for job: Request, openingMenu: Bool = false) {
     guard isCurrent(job) else { return }
     let protected = job.pieces.filter(\.fixed)
     let valid = result.choices.filter { parts in
@@ -186,8 +186,16 @@ public struct Editor: Sendable {
       return start == strokes.count && next == nil
     }
     if var pending = menu {
-      // An early Space starts its own request. Only append new options so
-      // navigation and the visible composition stay exactly where they are.
+      if openingMenu, let first = valid.first {
+        choices = valid
+        exceptions.formUnion(result.exceptions)
+        if !result.dictionary.isEmpty { dictionary = result.dictionary }
+        pending.options = options(first, whole: true)
+        pending.needsPrediction = false
+        menu = pending
+        return
+      }
+      // After the timeout, keep visible rows stable.
       var seen = Set(pending.options.map { $0.surface })
       for option in valid where seen.insert(option.surface).inserted {
         pending.options.append(option)

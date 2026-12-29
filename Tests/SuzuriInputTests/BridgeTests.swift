@@ -298,3 +298,28 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   h.key("\r", code: 36)
   #expect(h.doc.body.string.hasSuffix("はきょう Swift は"))
 }
+
+@MainActor @Test func spaceReusesTheSamePredictionBeforeAndDuringWork() throws {
+  var h = try Harness()
+  h.type(":kyp")
+  let request = try #require(h.editor.request)
+  let work = PredictionWork(request) {
+    try? await Task.sleep(for: .milliseconds(5))
+    return Response([request.pieces.merged("京"), request.pieces.merged("今日")])
+  }
+  defer { work.cancel() }
+  #expect(work.forMenu(timeout: .nanoseconds(0)) == nil)
+  _ = h.editor.act(.space)
+  let menu = try #require(h.editor.request)
+  #expect(work.matches(menu))
+  let response = try #require(work.forMenu(timeout: .seconds(1)))
+  h.editor.receive(response, for: menu, openingMenu: true)
+  #expect(h.editor.candidates.prefix(2) == ["京", "今日"])
+  #expect(h.editor.request == nil)
+  _ = h.editor.act(.space)
+  #expect(h.editor.marked == "今日")
+  _ = h.editor.act(.cancel)
+  _ = h.editor.type("a")
+  let changed = try #require(h.editor.request)
+  #expect(!work.matches(changed))
+}

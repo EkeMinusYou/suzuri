@@ -89,7 +89,7 @@ private final class Preview {
 final class Controller: IMKInputController, @unchecked Sendable {
   private var editor = Editor(rules: try! Rules(""))
   private var settings = Settings(rules: try! Rules(""))
-  private var work: Task<Void, Never>?
+  private var work: PredictionWork?
   private var pendingSave: Task<Void, Never>?
   private var focused = false
   private var owner: DraftOwner?
@@ -129,7 +129,16 @@ final class Controller: IMKInputController, @unchecked Sendable {
     }
   }
   private func update(_ input: IMKTextInput, _ effects: [Effect], prior: Editor? = nil) -> Bool {
-    work?.cancel()
+    if editor.selecting, let request = editor.request {
+      let prediction = predictionFor(request)
+      if prior?.selecting != true, let result = prediction.forMenu() {
+        editor.receive(result, for: request, openingMenu: true)
+      }
+    }
+    if editor.request == nil {
+      work?.cancel()
+      work = nil
+    }
     guard let delivery = InputBridge.prepare(effects, editor: &editor, prior: prior, to: input)
     else { return false }
     save(effects)
@@ -138,11 +147,9 @@ final class Controller: IMKInputController, @unchecked Sendable {
     owner = editor.hasMarkedText ? DraftOwner(input) : nil
     if handled, let request = editor.request, let owner {
       let pending = PendingUpdate(request: request, owner: owner)
-      let config = settings
-      work = Task { [weak self] in
-        do { try await Task.sleep(for: .milliseconds(24)) } catch { return }
-        let response = await pipeline.predict(request, settings: config)
-        guard !Task.isCancelled, let self, let target = self.client() else { return }
+      predictionFor(request).deliver = { [weak self] response in
+        guard let self, let target = self.client() else { return }
+        self.work = nil
         guard let update = pending.prepare(response, editor: &self.editor, to: target) else {
           return
         }
@@ -152,6 +159,16 @@ final class Controller: IMKInputController, @unchecked Sendable {
       }
     }
     return handled
+  }
+  private func predictionFor(_ request: Request) -> PredictionWork {
+    if let work, work.matches(request) { return work }
+    work?.cancel()
+    let config = settings
+    let next = PredictionWork(request) {
+      await pipeline.predict(request, settings: config)
+    }
+    work = next
+    return next
   }
   override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
     nonisolated(unsafe) let source = sender
@@ -184,6 +201,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
   // duplicate text or transfer it into a different document.
   private func abandon() {
     work?.cancel()
+    work = nil
     owner = nil
     editor = Editor(rules: settings.rules, app: editor.app, direct: editor.direct)
     preview.hide()
