@@ -5,6 +5,7 @@ public struct Settings: Sendable {
   public var live = true, autoCommit = true, spacing = true, learning = true, direct = false,
     completion = true
   public var dictionary = ""
+  fileprivate var disabled = Set<String>()
   public var bindings: [String: Action] = [
     "return": .enter, "space": .space, "shift-space": .explicitSpace, "escape": .cancel,
     "ctrl-g": .cancel, "ctrl-;": .abbrev,
@@ -20,18 +21,17 @@ public struct Settings: Sendable {
   ]
   public init(rules: Rules) { self.rules = rules }
   public init(folder: URL, app: String) throws {
-    func read(_ file: String) throws -> String {
-      let url = folder.appendingPathComponent(file)
-      if !FileManager.default.fileExists(atPath: url.path) { return "" }
-      do { return try String(contentsOf: url, encoding: .utf8) } catch {
-        throw ConfigurationError(file, 1, "Cannot read UTF-8")
-      }
-    }
-    self.init(rules: try Rules(read("kana-rule.conf")))
+    var loader = SettingsLoader(folder: folder)
+    self = try loader.load(app: app)
+  }
+  init(rules: Rules, app: String, config: String, bindings contents: String) throws {
+    self.init(rules: rules)
     for file in ["config.toml", "keybindings.toml"] {
       var section = ""
       var rows = [(String, String, String, Int)]()
-      for (i, line) in try read(file).components(separatedBy: "\n").enumerated() {
+      var seen = Set<String>()
+      let source = file == "config.toml" ? config : contents
+      for (i, line) in source.components(separatedBy: "\n").enumerated() {
         var quoted = false
         let s = line.prefix { c in
           if c == "\"" { quoted.toggle() }
@@ -41,6 +41,7 @@ public struct Settings: Sendable {
         let error = ConfigurationError(file, i + 1, "Invalid setting")
         if s.first == "[", s.last == "]" {
           section = String(s.dropFirst().dropLast())
+          guard seen.insert("[" + section + "]").inserted else { throw error }
           guard
             file == "config.toml"
               ? (section == "symbols" || (section.hasPrefix("app.\"") && section.hasSuffix("\"")))
@@ -48,13 +49,20 @@ public struct Settings: Sendable {
           else { throw error }
           continue
         }
-        guard let eq = s.firstIndex(of: "="), !quoted else { throw error }
+        guard !quoted,
+          let eq = s.firstIndex(where: { c in
+            if c == "\"" { quoted.toggle() }
+            return !quoted && c == "="
+          })
+        else { throw error }
         func unquote(_ s: String) -> String {
           s.count >= 2 && s.first == "\"" && s.last == "\"" ? String(s.dropFirst().dropLast()) : s
         }
         let name = unquote(s[..<eq].trimmingCharacters(in: .whitespaces))
         let value = s[s.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty, !value.isEmpty else { throw error }
+        guard !name.isEmpty, !value.isEmpty, !name.contains("\""),
+          seen.insert(section + "\u{0}" + name).inserted
+        else { throw error }
         rows.append((section, name, value, i + 1))
       }
       for (section, name, value, line) in rows {
@@ -62,12 +70,19 @@ public struct Settings: Sendable {
         let str =
           value.count >= 2 && value.first == "\"" && value.last == "\""
           ? String(value.dropFirst().dropLast()) : nil
+        if str?.contains("\"") == true { throw error }
         if file == "keybindings.toml" {
+          let key = (section.isEmpty ? "" : section + ".") + name
+          if str == "none" {
+            bindings.removeValue(forKey: key)
+            disabled.insert(key)
+            continue
+          }
           guard let str, let action = Action(rawValue: str) else { throw error }
-          bindings[(section.isEmpty ? "" : section + ".") + name] = action
+          bindings[key] = action
         } else if section == "symbols" {
           guard let str, !str.isEmpty, name.count == 1 else { throw error }
-          rules.symbols[name] = str
+          self.rules.symbols[name] = str
         } else if name == "dictionary", section.isEmpty, let str {
           dictionary = str
         } else {
@@ -95,7 +110,10 @@ extension Editor {
     let state =
       direct
       ? "direct" : selecting ? "selecting" : abbrev ? "abbrev" : active ? "composing" : "idle"
-    let action = settings.bindings[state + "." + name] ?? settings.bindings[name]
+    let specific = state + "." + name
+    let action =
+      settings.disabled.contains(specific)
+      ? nil : settings.bindings[specific] ?? settings.bindings[name]
     if let ch = character, ch != " ", abbrev || (action != nil && completesRule(ch)) {
       return insert(ch)
     }

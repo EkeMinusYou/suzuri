@@ -57,25 +57,16 @@ final class Controller: IMKInputController, @unchecked Sendable {
   private var pendingSave: Task<Void, Never>?
   private var focused = false
   private lazy var preview = Preview()
-  private var error: String?
+  private var loader = SettingsLoader(
+    folder: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+      ".config/suzuri-dev"),
+    bundled: Bundle.main.url(forResource: "kana-rule", withExtension: "conf"))
+  private var error: String? { loader.diagnostic }
   private func refresh(_ input: IMKTextInput) {
     let id = input.bundleIdentifier() ?? ""
-    let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-      ".config/suzuri-dev")
-    do {
-      var next = try Settings(folder: folder, app: id)
-      if !FileManager.default.fileExists(
-        atPath: folder.appendingPathComponent("kana-rule.conf").path),
-        let url = Bundle.main.url(forResource: "kana-rule", withExtension: "conf")
-      {
-        let symbols = next.rules.symbols
-        next.rules = try Rules(String(contentsOf: url, encoding: .utf8))
-        next.rules.symbols = symbols
-      }
-      settings = next
-      error = nil
-    } catch { self.error = String(describing: error) }
-    if !focused || editor.app != id {
+    let initialMode = settings.direct
+    settings = loader.refresh(app: id)
+    if !focused || editor.app != id || settings.direct != initialMode {
       editor = Editor(rules: settings.rules, app: id, direct: settings.direct)
       focused = true
     }
