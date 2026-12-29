@@ -3,6 +3,7 @@ import AppKit
 /// One nonactivating panel for candidate pages, suggestions and errors.
 @MainActor
 final class CandidateView: NSView {
+  private var list = false
   private var rows = [String]()
   private var highlight = 0
   private var footer = ""
@@ -17,16 +18,16 @@ final class CandidateView: NSView {
     isError: Bool, maxWidth: CGFloat
   ) -> NSSize {
     let page = selected / pageSize
-    let list = !candidates.isEmpty
+    list = !candidates.isEmpty
     rows = list ? Array(candidates.dropFirst(page * pageSize).prefix(pageSize)) : [message]
     highlight = selected % pageSize
-    footer = list ? "\(page + 1) / \((candidates.count + pageSize - 1) / pageSize)" : ""
+    footer = candidates.count > pageSize ? "\(page + 1) / \((candidates.count + pageSize - 1) / pageSize)" : ""
     self.isError = isError
     let widest = rows.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
     needsDisplay = true
     return NSSize(
       width: min(maxWidth, max(list ? 158 : 56, ceil(widest) + (list ? 54 : 24))),
-      height: rowHeight * CGFloat(rows.count) + (list ? 34 : 10))
+      height: rowHeight * CGFloat(rows.count) + (footer.isEmpty ? 10 : 34))
   }
 
   override func draw(_ dirtyRect: NSRect) {
@@ -36,7 +37,6 @@ final class CandidateView: NSView {
     frame.fill()
     NSColor.separatorColor.setStroke()
     frame.stroke()
-    let list = !footer.isEmpty
     func label(
       _ text: String, _ face: NSFont, _ color: NSColor, _ rect: NSRect,
       alignment: NSTextAlignment = .left
@@ -75,7 +75,7 @@ final class CandidateView: NSView {
         text, font, color,
         NSRect(x: x, y: row.minY, width: bounds.width - x - 12, height: rowHeight))
     }
-    if list {
+    if !footer.isEmpty {
       NSColor.separatorColor.setFill()
       NSRect(x: 10, y: bounds.height - 26, width: bounds.width - 20, height: 1).fill()
       label(
