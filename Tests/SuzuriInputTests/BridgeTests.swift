@@ -14,7 +14,7 @@ private final class Document: NSObject, IMKTextInput {
   var readable = true
   private func replace(_ value: Any?, _ replacement: NSRange) -> NSRange {
     let range = replacement != missing ? replacement : marked != missing ? marked : selection
-    let text = value as! String
+    let text = (value as? NSAttributedString)?.string ?? (value as! String)
     body.replaceCharacters(in: range, with: text)
     return NSRange(location: range.location, length: text.utf16.count)
   }
@@ -24,8 +24,10 @@ private final class Document: NSObject, IMKTextInput {
     selection = NSRange(location: NSMaxRange(range), length: 0)
     calls.append("insert")
   }
+  var markedValue: NSAttributedString?
   func setMarkedText(_ value: Any?, selectionRange: NSRange, replacementRange: NSRange) {
     let range = replace(value, replacementRange)
+    markedValue = value as? NSAttributedString
     marked = range.length == 0 ? missing : range
     selection = NSRange(
       location: range.location + selectionRange.location, length: selectionRange.length)
@@ -248,7 +250,7 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   _ = update?.send(h.editor)
   #expect(h.doc.body.string == "は▽今日" && h.doc.selection.location == 4)
   h.key(" ", code: 49)
-  #expect(h.doc.body.string == "は▼今日" && h.doc.selection == NSRange(location: 2, length: 2))
+  #expect(h.doc.body.string == "は▼今日" && h.doc.selection == NSRange(location: 4, length: 0))
   h.key(" ", code: 49)
   #expect(h.doc.body.string == "は▼京")
   h.type("ha")
@@ -348,4 +350,24 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   #expect(delivery == nil)
   #expect(state.editor.raw == "kyph" && !state.editor.isCurrent(request))
   #expect(h.doc.body.string == "▽きょう")
+}
+
+@MainActor @Test func useUnderlinesWithoutSelectingTheDraft() throws {
+  var h = try Harness()
+  h.type(":kyp")
+  let reading = try #require(h.doc.markedValue)
+  for i in 0..<reading.length {
+    #expect(
+      reading.attribute(.underlineStyle, at: i, effectiveRange: nil) as? Int
+        == NSUnderlineStyle.single.rawValue)
+    #expect(reading.attribute(.backgroundColor, at: i, effectiveRange: nil) == nil)
+  }
+  h.key(" ", code: 49)
+  let choice = try #require(h.doc.markedValue)
+  #expect(choice.string == "▼今日")
+  #expect(
+    choice.attribute(.underlineStyle, at: 1, effectiveRange: nil) as? Int
+      == NSUnderlineStyle.thick.rawValue)
+  #expect(choice.attribute(.backgroundColor, at: 1, effectiveRange: nil) == nil)
+  #expect(h.doc.selection == NSRange(location: choice.length, length: 0))
 }

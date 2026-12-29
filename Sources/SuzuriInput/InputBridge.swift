@@ -13,8 +13,14 @@ private struct Client: TextClient {
     {
       return
     }
-    input.setMarkedText(
-      text, selectionRange: selection, replacementRange: replacement)
+    // Supply explicit composition spans so clients need no default selection fill.
+    let marked = NSMutableAttributedString(
+      string: text, attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue])
+    if selection.length > 0 {
+      marked.addAttribute(.underlineStyle, value: NSUnderlineStyle.thick.rawValue, range: selection)
+    }
+    let caret = NSRange(location: NSMaxRange(selection), length: 0)
+    input.setMarkedText(marked, selectionRange: caret, replacementRange: replacement)
   }
 }
 
