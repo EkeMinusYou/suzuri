@@ -122,8 +122,8 @@ public final class Store {
   public func record(_ event: Commit, enabled: Bool = true) throws {
     guard enabled, !event.parts.isEmpty else { return }
     var groups = [event.parts]
+    if event.parts.count > 1 { groups += event.parts.map { [$0] } }
     if event.parts.count > 2 {
-      groups += event.parts.map { [$0] }
       for i in 1..<event.parts.count { groups.append(Array(event.parts[i - 1...i])) }
     }
     var keys = [[String]]()
@@ -134,6 +134,13 @@ public final class Store {
       let variant = Variant(parts: parts, exceptions: event.exceptions)
       let key = [parts.reading, String(decoding: try encoder.encode(variant), as: UTF8.self)]
       keys.append(key)
+    }
+    for token in event.parts.surface.split(whereSeparator: { !$0.isASCII || !$0.isLetter })
+    where (4...40).contains(token.count) {
+      let term = String(token)
+      let key = term.lowercased()
+      let variant = Variant(reading: key, text: term)
+      keys.append(["english/" + key, String(decoding: try encoder.encode(variant), as: UTF8.self)])
     }
     let delta = Delta(app: event.app, keys: keys, amount: event.manual ? 5 : 1)
     let block = try Block.pack(JSONEncoder().encode(delta))
@@ -185,6 +192,35 @@ public final class Store {
       }
     }
   }
+  func refreshEpoch() throws {
+    generation = try epoch()
+  }
+
+  func matches(_ keys: Set<String>, app: String) throws -> [String: [String]] {
+    var result = [String: [String]]()
+    let values = Array(keys.sorted().prefix(800))
+    guard !values.isEmpty else { return result }
+    let list = Array(repeating: "?", count: values.count).joined(separator: ",")
+    try run(
+      "SELECT reading,variant,SUM(score*CASE WHEN app=? THEN 4 ELSE 1 END) AS total FROM scores WHERE reading IN ("
+        + list + ") GROUP BY reading,variant HAVING total>=2 ORDER BY total DESC,variant LIMIT 256",
+      [app] + values
+    ) { s in
+      guard let k = sqlite3_column_text(s, 0), let p = sqlite3_column_text(s, 1),
+        let v = try? JSONDecoder().decode(Variant.self, from: Data(String(cString: p).utf8))
+      else { return }
+      result[String(cString: k), default: []].append(v.words.joined())
+    }
+    try run(
+      "SELECT reading,word FROM personal WHERE reading IN (" + list + ") ORDER BY rowid LIMIT 256",
+      values
+    ) { s in
+      guard let k = sqlite3_column_text(s, 0), let word = sqlite3_column_text(s, 1) else { return }
+      result[String(cString: k), default: []].append(String(cString: word))
+    }
+    return result
+  }
+
   public func variants(_ reading: String, app: String) throws -> [Variant] {
     var result = [Variant]()
     try run(

@@ -40,6 +40,7 @@ public struct Variant: Codable, Sendable, Equatable {
 }
 
 public struct Converter: Sendable {
+  public var preferences = [String: [String]]()
   public var words: [String: [String]] = [
     "きょう": ["今日", "京"], "あめ": ["雨", "飴"], "きょうは": ["今日は"], "あした": ["明日"], "はれ": ["晴れ"],
     "いしゃ": ["医者"], "はいしゃ": ["歯医者", "敗者"], "いく": ["行く"], "はし": ["橋", "箸", "端"],
@@ -177,7 +178,7 @@ public struct Converter: Sendable {
       let options = paths(pending)
       let bareCommand = ["cd", "cp"].contains(String(job.raw)) && job.context.isEmpty
       let output = model(reading, String((job.context + preferred.surface).suffix(40)))
-      let best: [Piece]
+      var best: [Piece]
       if bareCommand {
         best = pending
 
@@ -190,7 +191,14 @@ public struct Converter: Sendable {
       } else {
         best = options.first ?? pending
       }
+      let original = best
+      for i in best.indices {
+        if let replacement = preferences[best[i].reading]?.first, !replacement.isEmpty {
+          best[i].text = replacement
+        }
+      }
       alternatives = alternatives.map { $0 + best }
+      if original != best { alternatives.append(preferred + original) }
       if bareCommand, let output, !output.isEmpty { alternatives.append(pending.merged(output)) }
       for i in best.indices where best[i].text != best[i].reading {
         for word in (words[best[i].reading] ?? []).prefix(3)

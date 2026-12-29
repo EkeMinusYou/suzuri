@@ -59,13 +59,40 @@ public actor Pipeline {
       } catch {}
     }
     var converter = Converter()
+    if let store {
+      try? store.refreshEpoch()
+      let raw = Array(job.raw.suffix(64))
+      var probes = Set<String>()
+      for i in raw.indices {
+        var token = ""
+        for ch in raw[i...].prefix(40) {
+          guard ch.isASCII && ch.isLetter else { break }
+          token.append(ch)
+          if token.count >= 4 { probes.insert("english/" + token.lowercased()) }
+        }
+      }
+      for (key, choices) in (try? store.matches(probes, app: job.app)) ?? [:] {
+        let token = String(key.dropFirst(8))
+        converter.english.insert(token)
+        converter.casing[token] = choices.first
+      }
+    }
     let reading = converter.reading(job)
     lexicon?.add(reading, to: &converter.words)
     let learned = (try? store?.variants(reading, app: job.app)) ?? []
-    for key in Set(learned.flatMap(\.readings) + [reading]) {
-      let options = (try? store?.variants(key, app: job.app)) ?? []
-      if !options.isEmpty {
-        converter.words[key] = options.map { $0.words.joined() } + (converter.words[key] ?? [])
+    if let store {
+      let chars = Array(reading.suffix(64))
+      var queries = Set([reading])
+      for i in chars.indices {
+        var key = ""
+        for c in chars[i...].prefix(16) {
+          key.append(c)
+          if key.count >= 2 { queries.insert(key) }
+        }
+      }
+      converter.preferences = (try? store.matches(queries, app: job.app)) ?? [:]
+      for (key, options) in converter.preferences {
+        converter.words[key] = options + (converter.words[key] ?? [])
       }
     }
     var result = converter.predict(job, learned: learned) { [decoder] kana, context in

@@ -139,3 +139,28 @@ func spacing(_ pair: (String, String)) throws {
     #expect(Converter().reading(job) == expected)
   }
 }
+
+@Test func learnedEnglishAndSpacing() async throws {
+  let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: url) }
+  let pipeline = Pipeline(weights: nil, database: url)
+  let rules = try Rules("de,で\nne,ね\nbu,ぶ\nla,ら")
+  var e = Editor(rules: rules, app: "test")
+  let settings = Settings(rules: rules)
+  e.feed("/Nebula")
+  _ = e.act(.enter)
+  await pipeline.save(e.commit(), enabled: true)
+  e.feed("nebulade")
+  let job = try #require(e.request)
+  e.receive(await pipeline.predict(job, settings: settings), for: job)
+  #expect(e.marked == "Nebula で")
+  _ = e.act(.left)
+  _ = e.act(.left)
+  _ = e.act(.delete)
+  #expect(e.marked == "Nebulaで")
+  await pipeline.save(e.commit(), enabled: true)
+  e.feed("nebulade")
+  let next = try #require(e.request)
+  e.receive(await pipeline.predict(next, settings: settings), for: next)
+  #expect(e.marked == "Nebulaで")
+}
