@@ -182,3 +182,42 @@ private struct Fake: TextClient {
   e.receive(Response([job.pieces.merged("別候補")]), for: job)
   #expect(e.candidates == frozen)
 }
+
+@Test func completedAZIKCannotRestartFromLastStroke() throws {
+  let rules = try Rules("kz,かん\nzz,ざん\nz/,・\nz ,　\nxyz,例\ny/,○")
+  let settings = Settings(rules: rules)
+  for raw in ["kz", "zz", "xyz"] {
+    var e = Editor(rules: rules)
+    e.feed(raw)
+    var other = e
+    _ = e.key("/", character: "/", settings: settings)
+    #expect(e.abbrev && e.raw == raw)
+    _ = other.key("space", character: " ", settings: settings)
+    #expect(other.selecting && other.raw == raw)
+  }
+  var pending = Editor(rules: rules)
+  pending.feed("kzz")
+  _ = pending.key("/", character: "/", settings: settings)
+  #expect(pending.marked == "かん・" && !pending.abbrev)
+  pending.feed("z")
+  _ = pending.act(.space)
+  #expect(pending.marked == "かん・　")
+}
+
+@Test func fixedStrokeCannotStartCompound() throws {
+  var e = try editor()
+  e.feed("z")
+  _ = e.act(.space)
+  #expect(e.marked == "　")
+  _ = e.act(.cancel)
+  e.feed("z")
+  _ = e.act(.explicitSpace)
+  _ = e.act(.left)
+  _ = e.act(.space)
+  _ = e.act(.left)
+  _ = e.act(.enter)
+  _ = e.act(.home)
+  _ = e.act(.right)
+  e.feed("/")
+  #expect(e.abbrev)
+}

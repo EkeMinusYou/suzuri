@@ -95,11 +95,11 @@ extension Editor {
     let state =
       direct
       ? "direct" : selecting ? "selecting" : abbrev ? "abbrev" : active ? "composing" : "idle"
-    if let action = settings.bindings[state + "." + name] { return act(action) }
-    if let ch = character, ch != " ", abbrev || rules.completes(strokes[..<cursor], ch) {
+    let action = settings.bindings[state + "." + name] ?? settings.bindings[name]
+    if let ch = character, ch != " ", abbrev || (action != nil && completesRule(ch)) {
       return insert(ch)
     }
-    if let action = settings.bindings[name] { return act(action) }
+    if let action { return act(action) }
     if let ch = character { return insert(ch) }
     return [.pass]
   }

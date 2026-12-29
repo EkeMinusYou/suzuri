@@ -41,12 +41,21 @@ public struct Rules: Sendable {
     }
     return nil
   }
-  func completes(_ keys: ArraySlice<Stroke>, _ ch: Character) -> Bool {
-    var s = String(ch)
-    for key in keys.suffix(longest).reversed() {
-      if key.literal { break }
-      s = String(key.char) + s
-      if map[s] != nil { return true }
+  // A suffix is eligible only when it begins at a pending rule boundary.
+  func completes(_ keys: [Stroke], at cursor: Int, with ch: Character, locked: [Piece]) -> Bool {
+    guard cursor > 0, longest > 1 else { return false }
+    var suffix = String(ch)
+    for start in stride(from: cursor - 1, through: max(0, cursor - longest + 1), by: -1) {
+      if keys[start].literal { break }
+      suffix = String(keys[start].char) + suffix
+      guard map[suffix] != nil, match(keys[start..<cursor]) == nil else { continue }
+      if locked.contains(where: { $0.range.overlaps(start..<cursor) }) { continue }
+      let first = locked.last(where: { $0.range.upperBound <= start })?.range.upperBound ?? 0
+      if start == first
+        || parse(keys, first..<cursor).contains(where: { $0.range.lowerBound == start })
+      {
+        return true
+      }
     }
     return false
   }

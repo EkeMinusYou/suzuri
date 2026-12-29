@@ -79,7 +79,7 @@ public struct Editor: Sendable {
   public private(set) var cursor = 0
   public private(set) var suggestion = ""
   public private(set) var context = ""
-  var strokes = [Stroke]()
+  private var strokes = [Stroke]()
   private var locked = [Piece]()
   private var segments = [Piece]()
   private var choices = [[Piece]]()
@@ -245,8 +245,11 @@ public struct Editor: Sendable {
     context = ""
     return events
   }
+  func completesRule(_ ch: Character) -> Bool {
+    !selecting && !abbrev && rules.completes(strokes, at: cursor, with: ch, locked: locked)
+  }
   public mutating func type(_ ch: Character) -> [Effect] {
-    if !abbrev && !rules.completes(strokes[..<cursor], ch) {
+    if !abbrev && "/ @L".contains(ch) && !completesRule(ch) {
       switch ch {
       case "/": return act(.abbrev)
       case " ": return act(.space)
@@ -396,7 +399,7 @@ public struct Editor: Sendable {
       edit(cursor..<cursor, suggestion.map { Stroke(char: $0, literal: true) })
       return []
     }
-    if action == .space && !abbrev && !selecting && rules.completes(strokes[..<cursor], " ") {
+    if action == .space && !abbrev && !selecting && completesRule(" ") {
       return insert(" ")
     }
     if action == .explicitSpace || (action == .space && (abbrev || !active)) {
