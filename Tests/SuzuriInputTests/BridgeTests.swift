@@ -543,9 +543,9 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   var h = try Harness()
   h.type(":kyp")
   h.key(" ", code: 49)
-  h.key("p", flags: .control)
-  #expect(h.editor.menuRows[h.editor.selected] == "単語登録…")
-  h.key("\r", code: 36)
+  let count = h.editor.candidates.count
+  #expect(count > 0 && !h.editor.candidates.contains("単語登録…"))
+  for _ in 0..<count { h.key(" ", code: 49) }
   #expect(h.doc.body.string == "[登録：きょう]")
   h.type(":kyp")
   h.key(" ", code: 49)
@@ -553,4 +553,46 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   #expect(h.doc.body.string == "[登録：きょう]今日")
   h.key("\r", code: 36)
   #expect(h.doc.body.string == "今日" && h.doc.marked == missing)
+}
+
+@MainActor @Test func lastCandidateEntersRegistrationAndEscapeRestoresReading() throws {
+  var h = try Harness()
+  h.editor.dictionary["abc"] = ["甲", "乙"]
+  h.type("/abc")
+  h.key(" ", code: 49)
+  #expect(h.doc.body.string == "▼甲")
+  h.key(" ", code: 49)
+  #expect(h.doc.body.string == "▼乙")
+  h.key(" ", code: 49)
+  #expect(h.doc.body.string == "[登録：abc]" && !h.editor.selecting)
+  h.type("ha")
+  h.key("", code: 53)
+  #expect(h.doc.body.string == "▽abc" && h.editor.abbrev)
+  h.key("", code: 53)
+  h.type(":kyp")
+  h.key(" ", code: 49)
+  let count = h.editor.candidates.count
+  for _ in 0..<count { h.key("n", flags: .control) }
+  #expect(h.doc.body.string == "[登録：きょう]")
+  h.key("", code: 53)
+  #expect(h.doc.body.string == "▽きょう" && !h.editor.selecting)
+  #expect(h.settings.bindings["composing.ctrl-shift-s"] == nil)
+}
+
+@MainActor @Test func unconvertedReadingAndDeferredExhaustionStartRegistration() throws {
+  var h = try Harness()
+  h.type(":ha")
+  _ = h.editor.act(.space)
+  let job = try #require(h.editor.request)
+  h.editor.deferMenu()
+  h.editor.receive(Response([job.pieces]), for: job)
+  #expect(h.editor.presentation.text == "[登録：は]")
+  _ = h.editor.key("return", character: nil, settings: h.settings)
+  #expect(h.editor.presentation.text == "▽は")
+  _ = h.editor.act(.space)
+  let retry = try #require(h.editor.request)
+  h.editor.deferMenu()
+  for _ in 0..<4 { _ = h.editor.act(.space) }
+  h.editor.receive(Response([retry.pieces.merged("葉")]), for: retry)
+  #expect(h.editor.presentation.text == "[登録：は]")
 }

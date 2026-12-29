@@ -45,13 +45,20 @@ import Testing
   press("escape")
   #expect(editor.abbrev && editor.marked == "zzz")
   press("space")
+  type("/inner")
+  press("space")
+  #expect(editor.presentation.text == "[[登録：inner]]")
   type("kana")
+  press("return")
+  #expect(editor.presentation.text == "[登録：zzz]かな")
   guard case .verbatim("かな") = press("return").first else {
     Issue.record("Registration failed")
     return
   }
   type(":kana")
-  press("ctrl-shift-s")
+  press("space")
+  for _ in editor.candidates { press("space") }
+  #expect(editor.registering)
   type("haha")
   guard case .commit(let event) = press("return").first else {
     Issue.record("Kana registration failed")
@@ -59,6 +66,10 @@ import Testing
   }
   #expect(event.text == "はは")
   pipeline = Pipeline(weights: nil, database: db, terms: index)
+  type("/inner")
+  press("space")
+  #expect(editor.candidates == ["かな"])
+  press("return")
   type("/zz")
   press("tab")
   #expect(editor.marked == "zzz")

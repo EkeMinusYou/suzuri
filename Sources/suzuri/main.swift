@@ -24,15 +24,7 @@ for key in args.dropFirst(2) {
   if key.first == "<", key.last == ">",
     let action = Action(rawValue: String(key.dropFirst().dropLast()))
   {
-    if editor.registering,
-      let name = settings.bindings.first(where: {
-        $0.value == action && !$0.key.contains(".")
-      })?.key
-    {
-      events = editor.key(name, character: nil, settings: settings, lookup: lookup)
-    } else {
-      events = editor.act(action, lookup: lookup)
-    }
+    events = editor.act(action, lookup: lookup)
   } else {
     for ch in key {
       events += editor.key(

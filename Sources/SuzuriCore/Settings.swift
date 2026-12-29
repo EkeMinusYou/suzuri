@@ -8,8 +8,6 @@ public struct Settings: Sendable {
   fileprivate var disabled = Set<String>()
   public var bindings: [String: Action] = [
     "abbrev.tab": .complete, "abbrev.shift-tab": .previousCompletion,
-    "composing.ctrl-shift-s": .register, "selecting.ctrl-shift-s": .register,
-    "abbrev.ctrl-shift-s": .register,
     "return": .enter, "space": .space, "shift-space": .explicitSpace, "escape": .cancel,
     "ctrl-g": .cancel, "ctrl-;": .abbrev,
     "backspace": .backspace, "ctrl-h": .backspace, "delete": .delete, "ctrl-d": .delete,
@@ -113,9 +111,6 @@ extension Editor {
   public mutating func key(
     _ name: String, character: Character?, settings: Settings, lookup: AbbreviationLookup? = nil
   ) -> [Effect] {
-    if registering {
-      return registrationKey(name, character: character, settings: settings, lookup: lookup)
-    }
     if name == "ctrl-j" { return [.pass] }
     let state =
       direct
@@ -124,6 +119,11 @@ extension Editor {
     let action =
       settings.disabled.contains(specific)
       ? nil : settings.bindings[specific] ?? settings.bindings[name]
+    if registering {
+      return registrationInput(action, lookup: lookup) {
+        $0.key(name, character: character, settings: settings, lookup: lookup)
+      }
+    }
     if direct, action == .abbrev, name.count == 1, settings.bindings[specific] == nil {
       return [.pass]
     }

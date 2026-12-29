@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 public enum Action: String, Sendable, CaseIterable {
-  case register, complete, previousCompletion
+  case complete, previousCompletion
   case enter, space, explicitSpace, abbrev, backspace, delete, left, right, home, end, next,
     previous, cancel, japanese, direct, shorten, extend, kana, halfKana, wide, undo, reconvert
 }
@@ -63,7 +63,7 @@ private struct Menu: Sendable {
   var after: [Piece] = []
   var originalSelection: String?
   var needsPrediction = false
-  var preview: [Piece] { before + options[index < options.count ? index : 0] + after }
+  var preview: [Piece] { before + options[index] + after }
 }
 
 public struct Editor: Sendable {
@@ -85,11 +85,12 @@ public struct Editor: Sendable {
   public private(set) var direct = false
   private var beforeAbbrev: (strokes: [Stroke], cursor: Int, direct: Bool, script: Action?)?
   private var completion: (keys: [String], index: Int)?
-  private indirect enum Registration: Sendable {
-    case entry(Editor, String)
+  private struct Registration: Sendable {
+    var outer: Editor
+    var value = ""
   }
-  private var registration: Registration?
-  package var registering: Bool { registration != nil }
+  private var registrations = [Registration]()
+  package var registering: Bool { !registrations.isEmpty }
   public var abbrev: Bool { beforeAbbrev != nil }
   public private(set) var cursor = 0
   public private(set) var context = ""
@@ -153,7 +154,7 @@ public struct Editor: Sendable {
   mutating func chooseRow(_ number: Int) -> Bool {
     guard let m = menu, (1...Self.pageSize).contains(number) else { return false }
     let i = m.index / Self.pageSize * Self.pageSize + number - 1
-    guard i < rowCount else { return false }
+    guard m.options.indices.contains(i) else { return false }
     menu?.index = i
     return true
   }
@@ -161,11 +162,14 @@ public struct Editor: Sendable {
   public var marked: String { render(pieces).text }
   public var utf16Selection: NSRange { presentation.selection }
   package var presentation: (text: String, selection: NSRange) {
-    if case .entry(let outer, let value) = registration {
+    if let entry = registrations.last {
       var child = self
-      child.registration = nil
+      child.registrations = []
       let body = child.presentation
-      let prefix = "[登録：" + outer.registrationKeyName + "]" + value
+      let prefix =
+        String(repeating: "[", count: registrations.count)
+        + "登録：" + entry.outer.registrationLabel
+        + String(repeating: "]", count: registrations.count) + entry.value
       return (
         prefix + body.text,
         NSRange(
@@ -238,12 +242,13 @@ public struct Editor: Sendable {
           if !result.dictionary.isEmpty { dictionary = result.dictionary }
           pending.options = options(first, whole: true)
         }
-        if deferred {
-          let count = pending.options.count
-          pending.index = (pendingSteps % count + count) % count
-        }
         pending.needsPrediction = false
         menu = pending
+        if !valid.isEmpty && hasOnlyReading {
+          startRegistration()
+        } else if deferred {
+          advanceCandidate(by: pendingSteps)
+        }
         return
       }
       // After the timeout, keep visible rows stable.
@@ -404,8 +409,8 @@ public struct Editor: Sendable {
   }
 
   public mutating func commit() -> [Effect] {
-    if case .entry(let outer, _) = registration {
-      self = outer
+    if let first = registrations.first {
+      self = first.outer
       clear()
       return [.clear]
     }
@@ -458,6 +463,7 @@ public struct Editor: Sendable {
     !selecting && !abbrev && rules.completes(strokes, at: cursor, with: ch, locked: locked)
   }
   public mutating func type(_ ch: Character) -> [Effect] {
+    if registering { return registrationInput(nil, lookup: nil) { $0.type(ch) } }
     if direct { return [.pass] }
     if !abbrev && ch == conversionKey { return insert(ch) }
     if ch == " " && abbrev { return act(.space) }
@@ -603,8 +609,8 @@ public struct Editor: Sendable {
       after: slice(range.upperBound..<strokes.count), originalSelection: m.originalSelection)
   }
   public mutating func act(_ action: Action, lookup: AbbreviationLookup? = nil) -> [Effect] {
-    if action == .register || (action == .enter && registrationRow) {
-      return startRegistration()
+    if registering {
+      return registrationInput(action, lookup: lookup) { $0.act(action, lookup: lookup) }
     }
     if abbrev, let result = abbreviationAction(action, lookup: lookup) { return result }
     if let pending = deferredMenu {
@@ -779,10 +785,8 @@ public struct Editor: Sendable {
     guard active else { return [.pass] }
     invalidate()
     if action == .space || action == .next || action == .previous {
-      if var m = menu {
-        let count = rowCount
-        m.index = (m.index + (action == .previous ? -1 : 1) + count) % count
-        menu = m
+      if selecting {
+        advanceCandidate(by: action == .previous ? -1 : 1)
       } else if action == .space {
         let needsPrediction = choices.isEmpty && request != nil
         if choices.isEmpty, strokes.count <= 128, let job = request {
@@ -797,6 +801,7 @@ public struct Editor: Sendable {
         menu = Menu(
           target: 0..<strokes.count, options: options(initial, whole: true),
           whole: true, needsPrediction: needsPrediction)
+        if !needsPrediction && hasOnlyReading { startRegistration() }
       } else {
         return commit() + [.pass]
       }
@@ -881,16 +886,38 @@ extension Editor {
   }
 
   private var canRegister: Bool {
-    guard active, !direct, !registering, abbrev || converting else { return false }
+    guard active, !direct, abbrev || converting else { return false }
     if let menu, !menu.whole || menu.originalSelection != nil { return false }
     if let range = abbreviationRange { return !range.isEmpty }
     return !parsed().contains(where: \.fixed)
   }
 
-  private var rowCount: Int { (menu?.options.count ?? 0) + (canRegister ? 1 : 0) }
-  private var registrationRow: Bool { menu.map { $0.index == $0.options.count } ?? false }
-  package var menuRows: [String] {
-    candidates + (selecting && canRegister ? ["単語登録…"] : [])
+  private var registrationLabel: String {
+    if let start = okuriStart {
+      let parts = parsed()
+      return parts.prefix { $0.range.upperBound <= start }.reading + "*"
+        + parts.drop { $0.range.upperBound <= start }.reading
+    }
+    return registrationKeyName
+  }
+
+  // Raw input and mechanically generated script alternatives are not lookups.
+  private var hasOnlyReading: Bool {
+    guard canRegister, !abbrev, !readingOnly, !choices.isEmpty else { return false }
+    let reading = parsed().reading
+    return (okuriStart != nil || dictionary[reading, default: []].isEmpty)
+      && choices.allSatisfy { $0.surface == reading }
+  }
+
+  private mutating func advanceCandidate(by steps: Int) {
+    guard let current = menu else { return }
+    let count = current.options.count
+    let index = current.index + steps
+    if index >= count && canRegister {
+      startRegistration()
+    } else {
+      menu?.index = (index % count + count) % count
+    }
   }
 
   private func query(_ operation: AbbreviationQuery.Operation) -> AbbreviationQuery {
@@ -910,9 +937,7 @@ extension Editor {
         return finishAbbreviation(menu?.options[selected].surface)
       case .left, .right, .shorten, .extend: return []
       case .next, .previous, .space:
-        let count = rowCount
-        let next = (selected + (action == .previous ? -1 : 1) + count) % count
-        menu?.index = next
+        advanceCandidate(by: action == .previous ? -1 : 1)
         return []
       default: return nil
       }
@@ -962,7 +987,10 @@ extension Editor {
       } else {
         values = dictionary[request.key] ?? []
       }
-      guard !values.isEmpty else { return startRegistration() }
+      guard !values.isEmpty else {
+        startRegistration()
+        return []
+      }
       let options = values.map { [Piece(range: range, reading: request.key, text: $0)] }
       menu = Menu(
         target: range, options: options, whole: true,
@@ -988,64 +1016,88 @@ extension Editor {
     return commit()
   }
 
-  private mutating func startRegistration() -> [Effect] {
-    guard canRegister else { return hasMarkedText ? [] : [.pass] }
+  private mutating func startRegistration() {
+    guard canRegister else { return }
     var outer = self
+    outer.registrations = []
     outer.deferredMenu = nil
+    outer.menu = nil
+    outer.choices = []
     clear()
     breakAdjacency()
     context = ""
     previous = nil
     script = nil
-    registration = .entry(outer, "")
+    registrations.append(Registration(outer: outer))
+  }
+
+  // Keep confirmed text inside the innermost prompt until its own Enter.
+  private mutating func capture(_ events: [Effect]) -> [Effect] {
+    guard registering else { return events }
+    for event in events {
+      switch event {
+      case .verbatim(let text): registrations[registrations.count - 1].value += text
+      case .commit(let entry): registrations[registrations.count - 1].value += entry.text
+      default: break
+      }
+    }
     return []
   }
 
-  mutating func registrationKey(
-    _ name: String, character: Character?, settings: Settings,
-    lookup: AbbreviationLookup?
+  mutating func registrationInput(
+    _ action: Action?, lookup: AbbreviationLookup?, apply: (inout Editor) -> [Effect]
   ) -> [Effect] {
-    guard case .entry(let outer, var value) = registration else { return [] }
+    guard let entry = registrations.last else { return [] }
     var child = self
-    child.registration = nil
+    child.registrations = []
     if !child.hasMarkedText {
-      let action = settings.bindings[name]
-      if action == .cancel || (action == .backspace && value.isEmpty) {
-        self = outer
+      if action == .cancel || (action == .enter && entry.value.isEmpty) {
+        let parents = registrations.dropLast()
+        self = entry.outer
+        registrations = Array(parents)
+        if !abbrev {
+          okuriStart = nil
+          segments = parsed()
+          readingOnly = true
+        }
+        invalidate()
         return []
       }
       if action == .backspace {
-        value.removeLast()
-        context = String(value.suffix(64))
-        registration = .entry(outer, value)
+        guard !entry.value.isEmpty else { return [] }
+        registrations[registrations.count - 1].value.removeLast()
+        context = String(entry.value.dropLast().suffix(64))
         return []
       }
       if action == .enter {
-        guard !value.isEmpty else { return [] }
-        let request = outer.query(.register(value))
+        let request = entry.outer.query(.register(entry.value))
         if let lookup, lookup(request) == nil { return [] }
-        self = outer
-        dictionary[request.key, default: []].insert(value, at: 0)
-        if abbrev { return finishAbbreviation(value) }
-        let parts = parsed()
-        menu = nil
-        segments = parts.merged(value + (splitOkuri(parts)?.suffix ?? ""))
-        manual = true
-        return commit()
+        let parents = registrations.dropLast()
+        self = entry.outer
+        dictionary[request.key, default: []].insert(entry.value, at: 0)
+        let events: [Effect]
+        if abbrev {
+          events = finishAbbreviation(entry.value)
+        } else {
+          let parts = parsed()
+          segments = parts.merged(entry.value + (splitOkuri(parts)?.suffix ?? ""))
+          manual = true
+          events = commit()
+        }
+        registrations = Array(parents)
+        return capture(events)
       }
     }
-    let events = child.key(name, character: character, settings: settings, lookup: lookup)
-    if child.registering || child.direct { return [] }
+    let events = apply(&child)
+    if child.direct { return [] }
     for event in events {
       switch event {
-      case .verbatim(let text): value += text
-      case .commit(let entry): value += entry.text
       case .pass, .undo, .reconvert: return []
       default: break
       }
     }
+    child.registrations = registrations + child.registrations
     self = child
-    registration = .entry(outer, value)
-    return []
+    return capture(events)
   }
 }

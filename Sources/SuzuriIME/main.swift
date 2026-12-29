@@ -69,7 +69,7 @@ private final class Preview {
       NSScreen.screens.first { $0.frame.contains(rect.origin) }?.visibleFrame ?? NSScreen.main?
       .visibleFrame ?? rect
     let size = panel.configure(
-      candidates: error == nil ? editor.menuRows : [], selected: editor.selected,
+      candidates: error == nil ? editor.candidates : [], selected: editor.selected,
       pageSize: Editor.pageSize, message: message, isError: error != nil,
       maxWidth: min(580, area.width))
     let x = max(area.minX, min(rect.minX, area.maxX - size.width))

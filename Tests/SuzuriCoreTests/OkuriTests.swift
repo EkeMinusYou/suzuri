@@ -56,3 +56,15 @@ import Testing
   }
   #expect(event.text == "書く" && e.presentation.text == "▽")
 }
+
+@Test func registrationCancelsToJoinedReadingAndRejectsStaleResults() throws {
+  var e = Editor(rules: try Rules("ka,か\nku,く"))
+  let settings = Settings(rules: e.rules)
+  e.feed(":ka:ku")
+  let job = try #require(e.request)
+  e.receive(Response([job.pieces]), for: job, openingMenu: true)
+  #expect(e.presentation.text == "[登録：か*く]")
+  _ = e.key("escape", character: nil, settings: settings)
+  e.receive(Response([job.pieces.merged("書く")]), for: job)
+  #expect(e.presentation.text == "▽かく" && e.request?.okuri == nil)
+}
