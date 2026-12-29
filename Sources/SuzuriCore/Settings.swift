@@ -116,6 +116,7 @@ extension Editor {
     for effect in effects {
       switch effect {
       case .commit(let event): client.insert(event.text)
+      case .restoreSelection(let text): client.insert(text)
       case .pass: return false
       case .clear: client.mark("", selection: NSRange(location: 0, length: 0))
       default: break

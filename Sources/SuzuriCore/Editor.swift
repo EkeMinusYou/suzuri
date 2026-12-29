@@ -39,6 +39,7 @@ public enum Effect: Sendable {
   case pass, clear
   case undo(UUID, String)
   case reconvert
+  case restoreSelection(String)
 }
 
 private struct Menu: Sendable {
@@ -49,6 +50,7 @@ private struct Menu: Sendable {
   var whole: Bool
   var before: [Piece] = []
   var after: [Piece] = []
+  var originalSelection: String?
   var preview: [Piece] { before + options[index] + after }
 }
 
@@ -205,13 +207,14 @@ public struct Editor: Sendable {
     return [.commit(event)]
   }
   public mutating func reconvert(_ selected: String) {
-    guard !active else { return }
+    guard !active, !selected.isEmpty else { return }
     let reading =
       dictionary.keys.sorted().first { dictionary[$0]?.contains(selected) == true }
       ?? (selected.applyingTransform(.hiraganaToKatakana, reverse: true) ?? selected)
     edit(0..<0, reading.map { Stroke(char: $0, literal: false) })
     segments = parsed().merged(selected)
     _ = act(.space)
+    menu?.originalSelection = selected
   }
   public mutating func blur() -> [Effect] {
     let events = commit()
@@ -313,7 +316,7 @@ public struct Editor: Sendable {
     menu = Menu(
       original: m.original, target: range, options: options(slice(range), whole: false),
       whole: false, before: slice(0..<range.lowerBound),
-      after: slice(range.upperBound..<strokes.count))
+      after: slice(range.upperBound..<strokes.count), originalSelection: m.originalSelection)
   }
   public mutating func act(_ action: Action) -> [Effect] {
     if action == .abbrev {
@@ -408,6 +411,10 @@ public struct Editor: Sendable {
     if action == .reconvert && !active && !abbrev { return [.reconvert] }
     if action == .cancel {
       if let m = menu {
+        if let text = m.originalSelection {
+          clear()
+          return [.restoreSelection(text)]
+        }
         segments = m.original
         menu = nil
         invalidate()

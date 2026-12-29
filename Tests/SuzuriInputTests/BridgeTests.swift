@@ -140,3 +140,37 @@ private struct Harness {
   _ = current?.send(h.editor)
   #expect(h.doc.body.string == "今日")
 }
+
+@MainActor @Test func reconversionCancel() throws {
+  var h = try Harness()
+  h.doc.insertText("👩‍💻昨日と今日。", replacementRange: missing)
+  h.doc.selection = NSRange(location: 8, length: 2)
+  h.editor.dictionary = ["きょう": ["今日", "京"]]
+  h.key("/", flags: .control)
+  #expect(h.editor.selecting)
+  h.key(" ", code: 49)
+  #expect(h.doc.body.string == "👩‍💻昨日と京。")
+  h.key("", code: 53)
+  #expect(h.doc.body.string == "👩‍💻昨日と今日。")
+  #expect(h.doc.marked == missing && !h.editor.active)
+  #expect(h.editor.context.isEmpty)
+  let pass = h.key("\r", code: 36)
+  #expect(!pass && h.doc.body.string == "👩‍💻昨日と今日。")
+}
+
+@MainActor @Test func protectedInputAndShortcuts() throws {
+  var h = try Harness()
+  h.type("z/")
+  #expect(!h.editor.abbrev && h.doc.body.string == "・")
+  h.type("/a!")
+  h.key(" ", code: 49, flags: .shift)
+  h.type("b")
+  #expect(h.doc.body.string == "・a! b")
+  let handled = h.key("\r", code: 36)
+  #expect(handled && h.editor.active && !h.editor.abbrev)
+  let calls = h.doc.calls
+  let shortcut = h.key("j", flags: .control)
+  let command = h.key("v", flags: .command)
+  let function = h.key("\u{f704}", code: 122)
+  #expect(!shortcut && !command && !function && h.doc.calls == calls)
+}

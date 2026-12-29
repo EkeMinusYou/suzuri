@@ -2,7 +2,7 @@ import Foundation
 
 struct Layout {
   private static let pattern =
-    #"https?://[a-zA-Z0-9./_~:?&=%+#-]+|[0-9]+(?:[.][0-9]+)?[a-zA-Z]*|[a-zA-Z]+[a-zA-Z0-9_]*|[ぁ-ヿ一-鿿々ー]+"#
+    #"https?://[a-zA-Z0-9./_~:?&=%+#-]+|[0-9]+(?:[.][0-9]+)?[a-zA-Z]*|[a-zA-Z]+[a-zA-Z0-9_]*|[ぁ-ゖゝゞァ-ヺーヽヾ一-鿿々]+"#
   private static let regex = try! NSRegularExpression(pattern: pattern)
   var positions = [0: 0]
   var spaces = Set<Int>()
