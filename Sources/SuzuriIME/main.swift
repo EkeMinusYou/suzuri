@@ -57,8 +57,15 @@ private final class Preview {
     window.contentView = panel
   }
   func show(_ editor: Editor, _ input: IMKTextInput, prior: Editor? = nil, error: String? = nil) {
+    if editor.confirmingRemoval {
+      hide()
+      return
+    }
     let indicator = error == nil && !editor.selecting ? editor.modeIndicator(from: prior) : nil
-    let message = error ?? (editor.abbrev && !editor.selecting ? "ABC" : indicator ?? "")
+    let message =
+      error
+      ?? (editor.abbrev && !editor.selecting
+        ? "ABC" : indicator ?? (editor.selecting ? nil : editor.completionHint) ?? "")
     guard editor.selecting || !message.isEmpty else {
       hide()
       return
@@ -149,9 +156,12 @@ final class Controller: IMKInputController, @unchecked Sendable {
       work?.cancel()
       work = nil
     }
+    let config = settings
     guard
       let delivery = draft.prepare({ snapshot in
-        InputBridge.prepare(effects, editor: &snapshot, prior: prior, to: input)
+        InputBridge.prepare(effects, editor: &snapshot, prior: prior, to: input) {
+          pipeline.resolveAbbreviation($0, settings: config)
+        }
       })
     else { return false }
     let revision = draft.revision
@@ -246,6 +256,12 @@ final class Controller: IMKInputController, @unchecked Sendable {
       }
       let prior = editor
       let config = settings
+      if editor.registering, key.name == "ctrl-y" {
+        if let text = NSPasteboard.general.string(forType: .string) {
+          editor.pasteRegistration(text)
+        }
+        return update(input, [], prior: prior, canDefer: canDefer)
+      }
       let actions = editor.key(key.name, character: key.character, settings: config) { query in
         pipeline.resolveAbbreviation(query, settings: config)
       }

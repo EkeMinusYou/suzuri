@@ -17,7 +17,8 @@ public struct Settings: Sendable {
     "shift-left": .shorten, "shift-right": .extend, "ctrl-q": .halfKana,
     "kana": .japanese, "eisu": .direct,
     "shift-f8": .japanese, "shift-f10": .direct, "ctrl-/": .reconvert, "ctrl-shift-r": .undo,
-    "selecting.x": .previous, "selecting.shift-x": .previous,
+    "selecting.x": .previous, "selecting.shift-x": .unregister,
+    "composing.tab": .complete, "composing.shift-tab": .previousCompletion,
     "/": .abbrev, "shift-2": .kana, "shift-@": .kana, "@": .kana, "shift-l": .wide,
   ]
   public init(rules: Rules) { self.rules = rules }
@@ -119,6 +120,9 @@ extension Editor {
     let action =
       settings.disabled.contains(specific)
       ? nil : settings.bindings[specific] ?? settings.bindings[name]
+    if confirmingRemoval {
+      return confirmRemoval(action, character: character, lookup: lookup)
+    }
     if registering {
       return registrationInput(action, lookup: lookup) {
         $0.key(name, character: character, settings: settings, lookup: lookup)

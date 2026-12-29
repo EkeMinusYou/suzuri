@@ -124,6 +124,14 @@ public actor Pipeline {
       model: { [decoder] kana, context in
         clauses.resolve(kana, context: context) { try? decoder?.convert(kana, context: context) }
       })
+    if job.okuri == nil, reading.count >= 2,
+      reading.allSatisfy({ ("ぁ"..."ゖ").contains($0) || $0 == "ー" })
+    {
+      let personal = (try? store?.completions(reading)) ?? []
+      result.hint = (personal + (dictionaries.lexicon?.completions(reading) ?? [])).first {
+        $0.allSatisfy { ("ぁ"..."ゖ").contains($0) || $0 == "ー" }
+      }
+    }
     result.previewOnly = preview
     return result
   }
@@ -150,6 +158,19 @@ extension Pipeline {
     let key = query.key
     var values = [String]()
     switch query.operation {
+    case .reverse:
+      values = try store?.reverse(key) ?? []
+      values += dictionaries.lexicon?.reverse(key) ?? []
+      values = values.filter { !SKK.okuri($0) && !$0.contains("#") && !$0.contains(">") }
+    case .alternatives:
+      values = try store?.variants(key, app: query.app).map { $0.words.joined() } ?? []
+      values += dictionaries.lexicon?.alternatives(key) ?? []
+    case .contains(let word):
+      return try store?.contains(key, word) == true ? [word] : []
+    case .unregister(let word):
+      guard try store?.unregister(key, word: word) == true else { throw Failure.database }
+      clauses = ClauseCache()
+      return []
     case .convert:
       values = try store?.variants(key, app: query.app).map { $0.words.joined() } ?? []
       values += dictionaries.lexicon?.find(key) ?? []

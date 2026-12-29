@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 public enum Action: String, Sendable, CaseIterable {
-  case complete, previousCompletion
+  case complete, previousCompletion, unregister
   case enter, space, explicitSpace, abbrev, backspace, delete, left, right, home, end, next,
     previous, cancel, japanese, direct, shorten, extend, kana, halfKana, wide, undo, reconvert
 }
@@ -27,6 +27,7 @@ public struct Request: Sendable {
   public var reading: String { pieces.reading }
 }
 public struct Response: Sendable {
+  package var hint: String?
   package var previewOnly = false
   public var exceptions = Set<Int>()
   public var dictionary = [String: [String]]()
@@ -84,6 +85,9 @@ public struct Editor: Sendable {
   public var dictionary = [String: [String]]()
   public private(set) var direct = false
   private var beforeAbbrev: (strokes: [Stroke], cursor: Int, direct: Bool, script: Action?)?
+  private var removal: (key: String, word: String, answer: String)?
+  package var confirmingRemoval: Bool { removal != nil }
+  package var completionHint: String?
   private var completion: (keys: [String], index: Int)?
   private struct Registration: Sendable {
     var outer: Editor
@@ -176,6 +180,10 @@ public struct Editor: Sendable {
           location: prefix.utf16.count + body.selection.location, length: body.selection.length)
       )
     }
+    if let removal {
+      let text = "[削除：" + removal.key + " /" + removal.word + "/] yes/no: " + removal.answer
+      return (text, NSRange(location: text.utf16.count, length: 0))
+    }
     if let start = okuriStart, !selecting {
       let stem = segments.prefix { $0.range.upperBound <= start }.reading
       let text = "▽" + stem + "*" + segments.drop { $0.range.upperBound <= start }.reading
@@ -220,6 +228,7 @@ public struct Editor: Sendable {
   }
   public mutating func receive(_ result: Response, for job: Request, openingMenu: Bool = false) {
     guard isCurrent(job) else { return }
+    completionHint = result.hint
     let protected = job.pieces.filter(\.fixed)
     let valid = result.choices.filter { parts in
       var start = 0
@@ -313,6 +322,7 @@ public struct Editor: Sendable {
     generation += 1
   }
   private mutating func edit(_ range: Range<Int>, _ replacement: [Stroke]) {
+    completionHint = nil
     completion = nil
     readingOnly = false
     let delta = replacement.count - range.count
@@ -366,6 +376,7 @@ public struct Editor: Sendable {
     if strokes.isEmpty { manual = false }
   }
   private mutating func clear() {
+    removal = nil
     session = UUID()
     converting = false
     okuriStart = nil
@@ -379,6 +390,7 @@ public struct Editor: Sendable {
     menu = nil
     deferredMenu = nil
     beforeAbbrev = nil
+    completionHint = nil
     completion = nil
     manual = false
     invalidate()
@@ -409,6 +421,11 @@ public struct Editor: Sendable {
   }
 
   public mutating func commit() -> [Effect] {
+    if confirmingRemoval {
+      removal = nil
+      menu = nil
+      segments = parsed()
+    }
     if let first = registrations.first {
       self = first.outer
       clear()
@@ -440,15 +457,26 @@ public struct Editor: Sendable {
     clear()
     return [.commit(event)]
   }
-  public mutating func reconvert(_ selected: String) {
+  public mutating func reconvert(_ selected: String, lookup: AbbreviationLookup? = nil) {
     guard !active, !selected.isEmpty else { return }
     converting = true
+    let readings =
+      lookup?(.init(key: selected, app: app, session: session, operation: .reverse)) ?? []
     let reading =
-      dictionary.keys.sorted().first { dictionary[$0]?.contains(selected) == true }
+      readings.first ?? dictionary.keys.sorted().first {
+        dictionary[$0]?.contains(selected) == true
+      }
       ?? (selected.applyingTransform(.hiraganaToKatakana, reverse: true) ?? selected)
+    if let lookup {
+      var seen = Set<String>()
+      let words = readings.isEmpty ? [reading] : Array(readings.prefix(4))
+      dictionary[reading] = words.flatMap {
+        lookup(.init(key: $0, app: app, session: session, operation: .alternatives)) ?? []
+      }.filter { seen.insert($0).inserted }
+    }
     edit(0..<0, reading.map { Stroke(char: $0, literal: false) })
     segments = parsed().merged(selected)
-    _ = act(.space)
+    menu = Menu(target: 0..<strokes.count, options: options(segments, whole: true), whole: true)
     menu?.originalSelection = selected
     menu?.needsPrediction = false
   }
@@ -611,6 +639,42 @@ public struct Editor: Sendable {
   public mutating func act(_ action: Action, lookup: AbbreviationLookup? = nil) -> [Effect] {
     if registering {
       return registrationInput(action, lookup: lookup) { $0.act(action, lookup: lookup) }
+    }
+    if confirmingRemoval { return confirmRemoval(action, character: nil, lookup: lookup) }
+    if action == .unregister, let menu {
+      let key = registrationKeyName
+      var word = menu.options[menu.index].surface
+      if let suffix = splitOkuri(parsed())?.suffix, word.hasSuffix(suffix) {
+        word.removeLast(suffix.count)
+      }
+      if lookup?(query(.contains(word)))?.first == word {
+        removal = (key, word, "")
+      }
+      return []
+    }
+    if action == .complete || action == .previousCompletion, !selecting, converting || abbrev {
+      guard okuriStart == nil, locked.isEmpty else { return [] }
+      let range = abbreviationRange ?? 0..<strokes.count
+      guard !range.isEmpty else { return [] }
+      let keys: [String]
+      let index: Int
+      if let cycle = completion {
+        keys = cycle.keys
+        index = (cycle.index + (action == .complete ? 1 : -1) + keys.count) % keys.count
+      } else {
+        let request = query(.complete)
+        let matches =
+          lookup?(request)
+          ?? dictionary.keys.filter { $0.hasPrefix(request.key) && $0 != request.key }.sorted()
+        keys =
+          abbrev
+          ? matches : matches.filter { $0.allSatisfy { ("ぁ"..."ゖ").contains($0) || $0 == "ー" } }
+        guard !keys.isEmpty else { return [] }
+        index = action == .complete ? 0 : keys.count - 1
+      }
+      edit(range, keys[index].map { Stroke(char: $0, literal: abbrev) })
+      completion = (keys, index)
+      return []
     }
     if abbrev, let result = abbreviationAction(action, lookup: lookup) { return result }
     if let pending = deferredMenu {
@@ -959,24 +1023,6 @@ extension Editor {
     case .end:
       cursor = range.upperBound
       return []
-    case .complete, .previousCompletion:
-      guard !range.isEmpty else { return [] }
-      let keys: [String]
-      let index: Int
-      if let cycle = completion {
-        keys = cycle.keys
-        index = (cycle.index + (action == .complete ? 1 : -1) + keys.count) % keys.count
-      } else {
-        let request = query(.complete)
-        keys =
-          lookup?(request)
-          ?? dictionary.keys.filter { $0.hasPrefix(request.key) && $0 != request.key }.sorted()
-        guard !keys.isEmpty else { return [] }
-        index = action == .complete ? 0 : keys.count - 1
-      }
-      edit(range, keys[index].map { Stroke(char: $0, literal: true) })
-      completion = (keys, index)
-      return []
     case .space:
       if range.isEmpty { return finishAbbreviation(" ") }
       let request = query(.convert)
@@ -1009,6 +1055,7 @@ extension Editor {
     }
     if converting {
       beforeAbbrev = nil
+      completionHint = nil
       completion = nil
       invalidate()
       return []
@@ -1039,6 +1086,38 @@ extension Editor {
       case .verbatim(let text): registrations[registrations.count - 1].value += text
       case .commit(let entry): registrations[registrations.count - 1].value += entry.text
       default: break
+      }
+    }
+    return []
+  }
+
+  package mutating func pasteRegistration(_ text: String) {
+    guard registering, !active, !selecting, !abbrev, !converting, !text.isEmpty,
+      !text.contains(where: { $0.isNewline || $0 == "\0" })
+    else { return }
+    registrations[registrations.count - 1].value += text
+    context = String((context + text).suffix(64))
+  }
+
+  mutating func confirmRemoval(
+    _ action: Action?, character: Character?, lookup: AbbreviationLookup?
+  ) -> [Effect] {
+    guard var value = removal else { return [] }
+    switch action {
+    case .enter:
+      removal = nil
+      if value.answer == "yes", lookup?(query(.unregister(value.word))) != nil {
+        dictionary[value.key]?.removeAll { $0 == value.word }
+        return act(.cancel, lookup: lookup)
+      }
+    case .cancel: removal = nil
+    case .backspace:
+      if !value.answer.isEmpty { value.answer.removeLast() }
+      removal = value
+    default:
+      if let character, value.answer.count < 3 {
+        value.answer.append(character)
+        removal = value
       }
     }
     return []

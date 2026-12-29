@@ -81,3 +81,36 @@ import Testing
   let result = await pipeline.predict(job, settings: config)
   #expect(result.choices.first?.surface == "はは")
 }
+
+@Test func dictionaryEditingAndReverseLookup() throws {
+  let root = try temporary()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let source = root.appendingPathComponent("base")
+  let index = root.appendingPathComponent("index")
+  try "かな /仮名/佳奈/\nかね /金/\n".write(to: source, atomically: true, encoding: .japaneseEUC)
+  try buildIndex(source, output: index)
+  let config = Settings(rules: try Rules("ka,か"))
+  var e = Editor(rules: config.rules)
+  let p = Pipeline(weights: nil, database: root.appendingPathComponent("db"), terms: index)
+  let lookup: AbbreviationLookup = { p.resolveAbbreviation($0, settings: config) }
+  func key(_ name: String) {
+    _ = e.key(name, character: name.count == 1 ? name.first : nil, settings: config, lookup: lookup)
+  }
+  for k in [":", "k", "a", "tab"] { key(k) }
+  #expect(e.marked == "かな")
+  key("shift-tab")
+  #expect(e.marked == "かね")
+  key("escape")
+  e.reconvert("佳奈", lookup: lookup)
+  #expect(e.candidates.contains("仮名"))
+  key("escape")
+  for k in ["/", "z", "space"] { key(k) }
+  e.pasteRegistration("漢字")
+  key("return")
+  for k in ["/", "z", "space", "shift-x"] { key(k) }
+  #expect(e.confirmingRemoval)
+  key("escape")
+  #expect(e.selecting && !e.confirmingRemoval)
+  for k in ["shift-x", "y", "e", "s", "return", "space"] { key(k) }
+  #expect(e.registering)
+}

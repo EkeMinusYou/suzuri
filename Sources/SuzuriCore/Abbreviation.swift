@@ -2,7 +2,9 @@ import Foundation
 
 public struct AbbreviationQuery: Sendable {
   public enum Operation: Sendable {
-    case convert, complete
+    case convert, complete, reverse, alternatives
+    case contains(String)
+    case unregister(String)
     case register(String)
   }
   public let key: String

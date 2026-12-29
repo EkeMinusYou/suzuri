@@ -4,9 +4,23 @@ import SuzuriCore
 import os
 
 extension Lexicon {
+  func reverse(_ word: String) -> [String] {
+    [
+      "SELECT key FROM readings WHERE word=?1 LIMIT 32",
+      "SELECT key FROM mozc WHERE word=?1 ORDER BY cost LIMIT 32",
+      "SELECT key FROM jawiki WHERE word=?1 LIMIT 32",
+    ].flatMap { query($0, word) }
+  }
+  func alternatives(_ key: String) -> [String] {
+    find(key) + query("SELECT word FROM mozc WHERE key=?1 ORDER BY cost LIMIT 32", key)
+      + query("SELECT word FROM jawiki WHERE key=?1 LIMIT 32", key)
+  }
   func completions(_ prefix: String) -> [String] {
-    var statement: OpaquePointer?
     let sql = "SELECT key FROM terms WHERE key>?1 AND key<(?1||char(1114111)) ORDER BY key LIMIT 64"
+    return query(sql, prefix)
+  }
+  private func query(_ sql: String, _ prefix: String) -> [String] {
+    var statement: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
       return []
     }

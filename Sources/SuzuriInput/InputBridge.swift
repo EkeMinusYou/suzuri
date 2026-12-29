@@ -81,7 +81,8 @@ public struct InputBridge {
   }
   // A nil result means the client could not safely replace the requested text.
   public static func prepare(
-    _ effects: [Effect], editor: inout Editor, prior: Editor? = nil, to input: IMKTextInput
+    _ effects: [Effect], editor: inout Editor, prior: Editor? = nil, to input: IMKTextInput,
+    lookup: AbbreviationLookup? = nil
   ) -> InputBridge? {
     var client = Client(input: input)
     if effects.isEmpty, let prior, prior.hasMarkedText {
@@ -114,7 +115,7 @@ public struct InputBridge {
           let selected = input.attributedSubstring(from: r)?.string,
           selected.utf16.count == r.length
         else { return nil }
-        editor.reconvert(selected)
+        editor.reconvert(selected, lookup: lookup)
         client.replacement = r
       }
     }
