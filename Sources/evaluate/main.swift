@@ -11,7 +11,8 @@ defer { try? FileManager.default.removeItem(at: db) }
 let pipeline = Pipeline(
   weights: URL(fileURLWithPath: CommandLine.arguments[1]),
   database: db,
-  terms: ProcessInfo.processInfo.environment["SUZURI_TERMS"].map { URL(fileURLWithPath: $0) })
+  terms: ProcessInfo.processInfo.environment["SUZURI_TERMS"].map { URL(fileURLWithPath: $0) },
+  englishURL: Pipeline.systemWords)
 let rules = try Rules(String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8))
 let examples = [
   ("", "きょうはあめです", "今日は雨です"), ("", "きょうとではたらく", "京都で働く"), ("", "あしたははれです", "明日は晴れです"),

@@ -210,3 +210,25 @@ func spacing(_ pair: (String, String)) throws {
   e.receive(await pipeline.predict(job, settings: config), for: job)
   #expect(e.marked == "硯")
 }
+
+@Test func optionalWordListDoesNotSplitKana() async throws {
+  let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: file) }
+  try "apple\nbrowser\nDictionary\nkeyboard\nsakura\nsoftware\nzebra".write(
+    to: file, atomically: true, encoding: .utf8)
+  let index = try #require(EnglishLexicon(file))
+  for word in ["apple", "dictionary", "zebra"] { #expect(index.contains(word)) }
+  for word in ["app", "browsers", "zebras"] { #expect(!index.contains(word)) }
+  let pipeline = Pipeline(weights: nil, englishURL: file)
+  let rules = try Rules("sa,さ\nku,く\nra,ら\nde,で\nwo,を")
+  for (raw, expected) in [
+    ("browserde", "browser で"), ("dictionarywo", "dictionary を"), ("sakura", "さくら"),
+    ("Sakura", "Sakura"), ("keyboard", "keyboard"), ("software", "software"),
+  ] {
+    var e = Editor(rules: rules)
+    e.feed(raw)
+    let job = try #require(e.request)
+    e.receive(await pipeline.predict(job, settings: Settings(rules: rules)), for: job)
+    #expect(e.marked == expected)
+  }
+}

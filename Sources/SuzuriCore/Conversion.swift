@@ -48,8 +48,10 @@ public struct Converter: Sendable {
     "つくる": ["作る", "創る"], "つかう": ["使う"], "みる": ["見る"], "かく": ["書く", "描く"], "おせわに": ["お世話に"],
     "にほんご": ["日本語"], "へんかん": ["変換"], "げんご": ["言語"], "せいせい": ["生成"], "さいと": ["サイト"],
   ]
+  package var englishLookup: (@Sendable (String) -> Bool)?
   public var english: Set<String> = [
-    "github", "swift", "push", "pull", "commit", "git", "issue", "branch", "merge", "test", "web",
+    "slack", "discord", "safari", "chrome", "vscode", "xcode", "backend", "frontend", "github",
+    "swift", "push", "pull", "commit", "git", "issue", "branch", "merge", "test", "web",
     "site", "inputmethodkit", "macos", "ime", "ui", "ai", "api", "code", "review", "open", "source",
     "local", "hello", "world", "apple", "google", "python", "rust", "chatgpt", "docker", "terminal",
     "linux", "windows", "build", "server", "client", "file", "check", "update", "download",
@@ -58,7 +60,8 @@ public struct Converter: Sendable {
   ]
   public var casing: [String: String] = Dictionary(
     uniqueKeysWithValues: [
-      "GitHub", "Swift", "InputMethodKit", "macOS", "IME", "UI", "AI", "API", "Web", "Apple",
+      "Slack", "Discord", "Safari", "Chrome", "VSCode", "GitHub", "Swift", "InputMethodKit",
+      "macOS", "IME", "UI", "AI", "API", "Web", "Apple",
       "Google", "Python", "Rust", "ChatGPT", "Docker", "Linux", "Windows", "URL", "JSON", "HTML",
       "CSS", "JavaScript", "TypeScript", "React", "README", "Xcode", "Vim", "SKK", "Suzuri",
     ].map { ($0.lowercased(), $0) })
@@ -68,6 +71,8 @@ public struct Converter: Sendable {
     let command =
       job.app.lowercased().contains("terminal") || job.app.lowercased().contains("iterm")
       || job.context.hasSuffix("$ ")
+    let particles: Set<String> = ["de", "wo", "ni", "ha", "ga", "no", "to", "mo"]
+    let boundaries = Set(job.pieces.map { $0.range.lowerBound } + [job.raw.count])
     var result = [Piece]()
     func scan(_ range: Range<Int>) {
       var start = range.lowerBound
@@ -78,7 +83,9 @@ public struct Converter: Sendable {
         for c in job.raw[i..<range.upperBound].prefix(32) {
           guard c.isASCII && c.isLetter else { break }
           token.append(c)
-          guard english.contains(token.lowercased()) || command else { continue }
+          let lower = token.lowercased()
+          let known = english.contains(lower)
+          guard known || command || (englishLookup != nil && token.count >= 5) else { continue }
           let commandWord =
             command && i == range.lowerBound && i + token.count == range.upperBound
             && ["cd", "cp", "ls", "mv", "cat", "rm"].contains(token)
@@ -87,17 +94,29 @@ public struct Converter: Sendable {
           let end = i + token.count
           let particle = String(job.raw[end..<range.upperBound].prefix(2))
           let independent =
-            token.count >= 3 && ["de", "wo", "ni", "ha", "ga", "no", "to", "mo"].contains(particle)
+            token.count >= 3 && particles.contains(particle)
           let aligned =
             !short
-            || (job.pieces.contains { $0.range.lowerBound == i }
-              && (independent || job.pieces.contains { $0.range.upperBound == end }))
+            || (boundaries.contains(i)
+              && (independent || boundaries.contains(end)))
           let ambiguous = ["ai", "ui"].contains(token) && !command
-          if english.contains(token.lowercased()) && aligned && !ambiguous
-            || commandWord
-          {
+          if known && aligned && !ambiguous || commandWord {
             match = token
+            continue
           }
+          // Only probe credible word boundaries. Preserve complete kana parses
+          // such as "sakura" unless capitalization explicitly suggests English.
+          guard !known, token.count >= 5, let englishLookup,
+            i == range.lowerBound || !job.raw[i - 1].isASCII
+              || particles.contains(String(job.raw[max(range.lowerBound, i - 2)..<i])),
+            end == range.upperBound || !job.raw[end].isASCII || independent,
+            englishLookup(lower),
+            lower != token
+              || job.rules.parse(keys, i..<end).contains(where: {
+                $0.reading.contains(where: { $0.isASCII && $0.isLetter })
+              })
+          else { continue }
+          match = token
         }
         if match.isEmpty {
           i += 1

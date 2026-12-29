@@ -3,6 +3,9 @@ import SuzuriCore
 import SuzuriZenz
 
 public actor Pipeline {
+  public static let systemWords = URL(fileURLWithPath: "/usr/share/dict/words")
+  private let englishURL: URL?
+  private var english: EnglishLexicon?
   private var lexicon: Lexicon?
   private let terms: URL?
   private var clauses = ClauseCache()
@@ -13,7 +16,8 @@ public actor Pipeline {
   private var loaded = false
   private let completion = Completion()
   private var imported = ""
-  public init(weights: URL?, database: URL? = nil, terms: URL? = nil) {
+  public init(weights: URL?, database: URL? = nil, terms: URL? = nil, englishURL: URL? = nil) {
+    self.englishURL = englishURL
     self.terms = terms
     self.weights = weights
     self.database = database
@@ -48,6 +52,7 @@ public actor Pipeline {
     open()
     if !loaded {
       loaded = true
+      if let englishURL { english = EnglishLexicon(englishURL) }
       if let terms { lexicon = Lexicon(terms) }
       if let weights { decoder = try? Decoder(url: weights) }
     }
@@ -62,6 +67,7 @@ public actor Pipeline {
     }
     guard !Task.isCancelled else { return Response([]) }
     var converter = Converter()
+    if let english { converter.englishLookup = { english.contains($0) } }
     if let store {
       try? store.refreshEpoch()
       let raw = Array(job.raw.suffix(64))
