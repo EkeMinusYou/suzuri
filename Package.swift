@@ -1,0 +1,12 @@
+// swift-tools-version: 6.1
+import PackageDescription
+
+let package = Package(
+    name: "Suzuri",
+    platforms: [.macOS(.v13)],
+    products: [.library(name: "SuzuriCore", targets: ["SuzuriCore"])],
+    targets: [
+        .target(name: "SuzuriCore"),
+        .testTarget(name: "SuzuriCoreTests", dependencies: ["SuzuriCore"]),
+    ]
+)
