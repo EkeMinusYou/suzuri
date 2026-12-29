@@ -1,6 +1,6 @@
 # Suzuri
 
-macOS 向けのローカル日本語 IME。動作の目標は [入力仕様](docs/spec.md) を参照。
+macOS 向けのローカル日本語 IME。[入力仕様](docs/spec.md) と [技術設計](docs/architecture.md) を参照。
 
 ## 日常の入力環境を変えずにテストする
 
