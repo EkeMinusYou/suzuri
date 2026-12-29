@@ -1,0 +1,142 @@
+import InputMethodKit
+import SuzuriCore
+import SuzuriInput
+import Testing
+
+private let missing = NSRange(location: NSNotFound, length: 0)
+
+/// Only mutate an in-memory UTF-16 document. Never enqueue an NSEvent.
+private final class Document: NSObject, IMKTextInput {
+  let body = NSMutableAttributedString(string: "")
+  var selection = NSRange(location: 0, length: 0)
+  var marked = missing
+  var calls = [String]()
+  var readable = true
+  private func replace(_ value: Any?, _ replacement: NSRange) -> NSRange {
+    let range = replacement != missing ? replacement : marked != missing ? marked : selection
+    let text = value as! String
+    body.replaceCharacters(in: range, with: text)
+    return NSRange(location: range.location, length: text.utf16.count)
+  }
+  func insertText(_ value: Any?, replacementRange: NSRange) {
+    let range = replace(value, replacementRange)
+    marked = missing
+    selection = NSRange(location: NSMaxRange(range), length: 0)
+    calls.append("insert")
+  }
+  func setMarkedText(_ value: Any?, selectionRange: NSRange, replacementRange: NSRange) {
+    let range = replace(value, replacementRange)
+    marked = range.length == 0 ? missing : range
+    selection = NSRange(
+      location: range.location + selectionRange.location, length: selectionRange.length)
+    calls.append("mark")
+  }
+  func markedRange() -> NSRange { marked }
+  func selectedRange() -> NSRange { selection }
+  func attributedSubstring(from range: NSRange) -> NSAttributedString? {
+    guard readable, NSMaxRange(range) <= body.length else { return nil }
+    return body.attributedSubstring(from: range)
+  }
+  func length() -> Int { body.length }
+  func characterIndex(
+    for point: NSPoint, tracking: IMKLocationToOffsetMappingMode,
+    inMarkedRange: UnsafeMutablePointer<ObjCBool>?
+  ) -> Int { NSNotFound }
+  func attributes(forCharacterIndex: Int, lineHeightRectangle: UnsafeMutablePointer<NSRect>?)
+    -> [AnyHashable: Any]?
+  { nil }
+  func validAttributesForMarkedText() -> [Any]? { nil }
+  func overrideKeyboard(withKeyboardNamed: String?) { Issue.record("Unexpected keyboard override") }
+  func selectMode(_ mode: String?) { Issue.record("Unexpected mode switch") }
+  func supportsUnicode() -> Bool { true }
+  func bundleIdentifier() -> String? { "test.suzuri" }
+  func windowLevel() -> CGWindowLevel { 0 }
+  func supportsProperty(_ tag: TSMDocumentPropertyTag) -> Bool { false }
+  func uniqueClientIdentifierString() -> String? { "mock" }
+  func string(from range: NSRange, actualRange: NSRangePointer?) -> String? {
+    attributedSubstring(from: range)?.string
+  }
+  func firstRect(forCharacterRange: NSRange, actualRange: NSRangePointer?) -> NSRect { .zero }
+}
+
+@MainActor
+private struct Harness {
+  let doc = Document()
+  let settings: Settings
+  var editor: Editor
+  init() throws {
+    let rules = try Rules("kyp,きょう\nha,は\nz/,・")
+    settings = Settings(rules: rules)
+    editor = Editor(rules: rules)
+  }
+  @discardableResult mutating func key(
+    _ text: String, code: UInt16 = 0, flags: NSEvent.ModifierFlags = []
+  ) -> Bool {
+    guard let key = InputKey(code: code, flags: flags, characters: text, unmodified: text) else {
+      return false
+    }
+    let prior = editor
+    let events = editor.key(key.name, character: key.character, settings: settings)
+    guard let delivery = InputBridge.prepare(events, editor: &editor, prior: prior, to: doc) else {
+      return false
+    }
+    return delivery.send(editor)
+  }
+  mutating func type(_ text: String) { for c in text { key(String(c)) } }
+}
+
+@MainActor @Test func enterSequence() throws {
+  var h = try Harness()
+  h.type("kyp")
+  h.key(" ", code: 49)
+  h.key(" ", code: 49)
+  #expect(h.doc.body.string == "今日")
+  let accepted = h.key("\r", code: 36)
+  #expect(accepted && h.editor.active && !h.editor.selecting)
+  h.doc.calls = []
+  if !h.key("\r", code: 36) { h.doc.calls.append("host enter") }
+  #expect(h.doc.calls == ["insert", "host enter"])
+  #expect(h.doc.body.string == "今日" && h.doc.marked == missing)
+  let idle = h.key("\r", code: 76)
+  #expect(!idle && h.doc.calls.count == 2)
+}
+
+@MainActor @Test func undoWithMarkedSuffix() throws {
+  var h = try Harness()
+  h.type("/👩‍💻")
+  h.key("\r", code: 36)
+  h.type(".ha")
+  #expect(h.doc.body.string == "👩‍💻。は")
+  #expect(h.doc.marked == NSRange(location: 6, length: 1))
+  h.doc.readable = false
+  let refused = h.key("r", flags: [.control, .shift])
+  #expect(!refused && h.editor.marked == "は" && h.doc.calls.last == "mark")
+  h.doc.readable = true
+  let restored = h.key("r", flags: [.control, .shift])
+  #expect(restored && h.doc.marked == NSRange(location: 0, length: 7))
+  #expect(h.doc.body.string == "👩‍💻。は")
+}
+
+@MainActor @Test func lateDelivery() throws {
+  var h = try Harness()
+  h.type("kyp")
+  let job = try #require(h.editor.request)
+  let pending = PendingUpdate(request: job, input: h.doc)
+  let result = Response([job.pieces.merged("今日")])
+  let old = h.doc.marked
+  h.doc.marked = missing
+  let ended = pending.prepare(result, editor: &h.editor, to: h.doc)
+  #expect(ended == nil)
+  h.doc.marked = old
+  let other = Document()
+  other.marked = old
+  let swapped = pending.prepare(result, editor: &h.editor, to: other)
+  #expect(swapped == nil)
+  h.doc.selection = NSRange(location: 4, length: 0)
+  let moved = pending.prepare(result, editor: &h.editor, to: h.doc)
+  #expect(moved == nil && h.editor.marked == "きょう")
+  h.doc.selection = NSRange(location: 3, length: 0)
+  let current = pending.prepare(result, editor: &h.editor, to: h.doc)
+  _ = current?.send(h.editor)
+  #expect(h.doc.body.string == "今日")
+}

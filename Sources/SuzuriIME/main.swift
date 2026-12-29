@@ -1,17 +1,7 @@
 @preconcurrency import InputMethodKit
 import SuzuriCore
 import SuzuriHistory
-
-private let noRange = NSRange(location: NSNotFound, length: 0)
-private struct Client: TextClient {
-  let input: IMKTextInput
-  var replacement = noRange
-  func insert(_ text: String) { input.insertText(text, replacementRange: noRange) }
-  func mark(_ text: String, selection: NSRange) {
-    input.setMarkedText(
-      text, selectionRange: selection, replacementRange: replacement)
-  }
-}
+import SuzuriInput
 
 private let pipeline = Pipeline(
   weights: Bundle.main.url(forResource: "model", withExtension: "gguf"),
@@ -111,46 +101,22 @@ final class Controller: IMKInputController, @unchecked Sendable {
   }
   private func update(_ input: IMKTextInput, _ effects: [Effect], prior: Editor? = nil) -> Bool {
     work?.cancel()
-    var client = Client(input: input)
-    for event in effects {
-      if case .undo(_, let text) = event {
-        guard let prior else { return false }
-        let range = prior.active ? input.markedRange() : input.selectedRange()
-        let length = text.utf16.count
-        guard range.location != NSNotFound, range.location >= length,
-          range.length == prior.marked.utf16.count
-        else {
-          editor = prior
-          return false
-        }
-        let r = NSRange(location: range.location - length, length: length + range.length)
-        guard input.attributedSubstring(from: r)?.string == text + prior.marked else {
-          editor = prior
-          return false
-        }
-        client.replacement = r
-      }
-      if case .reconvert = event {
-        let r = input.selectedRange()
-        guard r.location != NSNotFound, r.length > 0, r.length <= 256,
-          let selected = input.attributedSubstring(from: r)?.string, !selected.isEmpty
-        else { return false }
-        editor.reconvert(selected)
-        client.replacement = r
-      }
-    }
+    guard let delivery = InputBridge.prepare(effects, editor: &editor, prior: prior, to: input)
+    else { return false }
     save(effects)
-    let handled = editor.deliver(effects, to: &client)
+    let handled = delivery.send(editor)
     preview.show(editor, input, error: error)
-    if handled, let request = editor.request {
+    if handled, let request = editor.request, let current = client() {
+      let pending = PendingUpdate(request: request, input: current)
       let config = settings
       work = Task { [weak self] in
         do { try await Task.sleep(for: .milliseconds(24)) } catch { return }
         let response = await pipeline.predict(request, settings: config)
         guard !Task.isCancelled, let self, let target = self.client() else { return }
-        self.editor.receive(response, for: request)
-        var output = Client(input: target)
-        self.editor.deliver([], to: &output)
+        guard let update = pending.prepare(response, editor: &self.editor, to: target) else {
+          return
+        }
+        _ = update.send(self.editor)
         self.preview.show(self.editor, target, error: self.error)
       }
     }
@@ -174,24 +140,13 @@ final class Controller: IMKInputController, @unchecked Sendable {
         }
       }
       if !editor.active && !editor.abbrev { refresh(input) }
-      let flags = event.modifierFlags
-      if !flags.intersection([.command, .option]).isEmpty { return false }
-      let codes: [UInt16: String] = [
-        36: "return", 76: "return", 48: "tab", 49: "space", 51: "backspace", 53: "escape",
-        117: "delete", 123: "left", 124: "right", 125: "down", 126: "up", 104: "kana", 102: "eisu",
-        100: "f8", 109: "f10",
-      ]
-      let base = codes[event.keyCode] ?? event.charactersIgnoringModifiers?.lowercased() ?? ""
-      let key =
-        (flags.contains(.control) ? "ctrl-" : "") + (flags.contains(.shift) ? "shift-" : "") + base
-      let char = event.characters?.first
-      let printable = char.flatMap {
-        !flags.contains(.control) && !$0.isNewline
-          && $0.unicodeScalars.allSatisfy { $0.value >= 32 && $0.value < 0xf700 && $0.value != 127 }
-          ? $0 : nil
-      }
+      guard
+        let key = InputKey(
+          code: event.keyCode, flags: event.modifierFlags, characters: event.characters,
+          unmodified: event.charactersIgnoringModifiers)
+      else { return false }
       let prior = editor
-      let actions = editor.key(key, character: printable, settings: settings)
+      let actions = editor.key(key.name, character: key.character, settings: settings)
       return update(input, actions, prior: prior)
     }
   }
@@ -210,8 +165,8 @@ final class Controller: IMKInputController, @unchecked Sendable {
       let effects = editor.blur()
       save(effects)
       if let target = (source as? IMKTextInput) ?? client() {
-        var output = Client(input: target)
-        editor.deliver(effects, to: &output)
+        let delivery = InputBridge.prepare(effects, editor: &editor, to: target)
+        _ = delivery?.send(editor)
       }
       preview.window.orderOut(nil)
       focused = false

@@ -12,8 +12,10 @@ let package = Package(
     .target(name: "SuzuriCore"),
     .systemLibrary(name: "CZstd", pkgConfig: "libzstd", providers: [.brew(["zstd"])]),
     .target(name: "SuzuriHistory", dependencies: ["SuzuriCore", "CZstd", "SuzuriZenz"]),
+    .target(name: "SuzuriInput", dependencies: ["SuzuriCore"]),
+    .testTarget(name: "SuzuriInputTests", dependencies: ["SuzuriInput", "SuzuriCore"]),
     .executableTarget(
-      name: "SuzuriIME", dependencies: ["SuzuriCore", "SuzuriZenz", "SuzuriHistory"]),
+      name: "SuzuriIME", dependencies: ["SuzuriCore", "SuzuriInput", "SuzuriHistory"]),
     .executableTarget(name: "suzuri", dependencies: ["SuzuriCore", "SuzuriZenz", "SuzuriHistory"]),
     .testTarget(
       name: "SuzuriCoreTests", dependencies: ["SuzuriCore", "SuzuriZenz", "SuzuriHistory"]),
