@@ -55,6 +55,24 @@ Tools/check-app.sh
 - 重みは Miwa-Keita の [zenz-v3.5-xsmall-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf)（CC BY-SA 4.0、無変更）。参照用 llama.cpp は組み込まない。
 - [SKK-JISYO.L](https://github.com/skk-dev/dict/blob/0a164e6b990c5eb5b59eb7d8789f08865dc2f644/SKK-JISYO.L)（SKK Development Team ほか、GPL-2.0-or-later）の読みと表記を検索用 SQLite に変換する。元ファイル、ライセンスと変換スクリプトを Suzuri.app に同梱する。送り仮名の対応は限定的。
 
+## 標準辞書の更新
+
+アプリ同梱の SKK-JISYO.L を予備にし、更新版を `~/Library/Application Support/Suzuri/Dictionaries/` に保存する。更新後は次の変換開始時に自動で読み替える。個人辞書、学習履歴、モデル、AZIK 設定には触れない。
+
+リポジトリのルートで Python 3.9 以降を使用する。
+
+| 操作 | コマンド |
+|---|---|
+| 選択中と前回の辞書を確認 | `Tools/dictionaries.py status` |
+| GitHub の公開版を確認 | `Tools/dictionaries.py check` |
+| 外部辞書を作成・更新 | `Tools/dictionaries.py update` |
+| 前回の辞書と入れ替え | `Tools/dictionaries.py rollback` |
+| 同梱版に戻す | `Tools/dictionaries.py bundled` |
+| 毎月 1 日正午の自動更新を登録 | `Tools/dictionaries.py monthly-on` |
+| 自動更新の登録解除 | `Tools/dictionaries.py monthly-off` |
+
+初回の `check` は同梱版と同じ内容でも外部版を取得可能と表示する。自動更新は既定で無効。登録時の Python とツールの絶対パスをユーザーの LaunchAgent が参照するので、移動する場合は登録し直す。自動更新を有効にしたまま手動で戻すと次回の更新で公開版が再適用される。通信は更新ツールの `check` と `update` のみで、IME はオフラインで動作する。
+
 ## 確定と候補の選択
 
 変換中に `/` を押すと、その位置から次の Enter まで英字・記号・空白を保護する。その Enter で元の変換範囲に戻り、最後にもう一度 Enter で全体を確定する。例として `:/GitHub` → Enter → `de/push` → Enter → `suru` → Enter で「GitHub で push する」が入力できる。

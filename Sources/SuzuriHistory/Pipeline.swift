@@ -3,8 +3,7 @@ import SuzuriCore
 import SuzuriZenz
 
 public actor Pipeline {
-  private var lexicon: Lexicon?
-  private let terms: URL?
+  private var dictionaries: DictionarySource
   private var clauses = ClauseCache()
   private var decoder: Decoder?
   private var store: Store?
@@ -12,8 +11,10 @@ public actor Pipeline {
   private let weights: URL?
   private var loaded = false
   private var imported = ""
-  public init(weights: URL?, database: URL? = nil, terms: URL? = nil) {
-    self.terms = terms
+  public init(
+    weights: URL?, database: URL? = nil, terms: URL? = nil, dictionaryDirectory: URL? = nil
+  ) {
+    dictionaries = DictionarySource(bundled: terms, directory: dictionaryDirectory)
     self.weights = weights
     self.database = database
   }
@@ -44,18 +45,17 @@ public actor Pipeline {
   }
   package func notes(for piece: Piece) -> DictionaryEntry {
     open()
-    if !loaded, lexicon == nil, let terms { lexicon = Lexicon(terms) }
+    dictionaries.refresh(session: nil)
     return DictionaryEntry(
       word: piece.text, reading: piece.reading,
       personal: try? store?.annotation(piece.reading, word: piece.text),
-      skk: lexicon?.annotation(piece.reading, word: piece.text))
+      skk: dictionaries.lexicon?.annotation(piece.reading, word: piece.text))
   }
   public func predict(_ job: Request, settings: Settings, preview: Bool = false) -> Response {
     guard !Task.isCancelled else { return Response([]) }
     open()
     if !loaded {
       loaded = true
-      if lexicon == nil, let terms { lexicon = Lexicon(terms) }
       if let weights { decoder = try? Decoder(url: weights) }
     }
     if !settings.dictionary.isEmpty, imported != settings.dictionary,
@@ -68,13 +68,14 @@ public actor Pipeline {
       } catch {}
     }
     guard !Task.isCancelled else { return Response([]) }
+    dictionaries.refresh(session: job.session)
     var converter = Converter()
     try? store?.refreshEpoch()
     let reading = job.reading
     if let okuri = job.okuri {
-      converter.words[okuri.key] = lexicon?.find(okuri.key) ?? []
+      converter.words[okuri.key] = dictionaries.lexicon?.find(okuri.key) ?? []
     } else {
-      lexicon?.add(reading, to: &converter.words)
+      dictionaries.lexicon?.add(reading, to: &converter.words)
     }
     let scope = job.contextID
     let learned = (try? store?.variants(reading, app: job.app, contextID: scope)) ?? []

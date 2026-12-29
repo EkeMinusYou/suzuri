@@ -12,6 +12,7 @@ for asset in "$SUZURI_MODEL" "$SUZURI_TERMS" "$SUZURI_RULES" .build/SKK-JISYO.L 
     exit 1
   fi
 done
+nice -n 12 python3 -B Tools/test_dictionaries.py
 nice -n 12 swift test -c release -j 2
 nice -n 12 swift build -c release -j 2 --product evaluate
 /usr/bin/time -l nice -n 12 .build/release/evaluate "$SUZURI_MODEL" "$SUZURI_RULES" --check

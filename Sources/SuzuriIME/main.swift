@@ -6,7 +6,9 @@ import SuzuriInput
 private let pipeline = Pipeline(
   weights: Bundle.main.url(forResource: "model", withExtension: "gguf"),
   database: Pipeline.historyDatabase,
-  terms: Bundle.main.url(forResource: "terms", withExtension: "sqlite"))
+  terms: Bundle.main.url(forResource: "terms", withExtension: "sqlite"),
+  dictionaryDirectory: Pipeline.historyDatabase.deletingLastPathComponent().appendingPathComponent(
+    "Dictionaries"))
 
 @MainActor
 private final class Preview {
