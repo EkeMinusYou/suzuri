@@ -100,7 +100,7 @@ public struct Editor: Sendable {
   public var pieces: [Piece] { menu?.preview ?? segments }
   public var marked: String { render(pieces).text }
   public var utf16Selection: NSRange { presentation.selection }
-  var presentation: (text: String, selection: NSRange) {
+  package var presentation: (text: String, selection: NSRange) {
     let layout = render(pieces)
     let end = layout.positions[menu?.target.upperBound ?? cursor] ?? layout.text.count
     let start = menu.flatMap { layout.positions[$0.target.lowerBound] } ?? end
@@ -200,18 +200,24 @@ public struct Editor: Sendable {
     cursor = range.lowerBound + replacement.count
     choices = []
     let fresh = parsed()
-    // Preserve the visible prefix only up to an unchanged clause boundary. The
-    // next request always uses parsed readings, not this provisional display.
-    if live, script == nil,
-      let separator = fresh.lastIndex(where: {
-        $0.range.lowerBound <= range.lowerBound
-          && ($0.fixed || ["、", "。", "！", "？", " "].contains($0.text))
-      }),
-      let end = segments.firstIndex(where: {
-        $0.range.upperBound == fresh[separator].range.lowerBound
-      })
-    {
-      segments = Array(segments[...end]) + fresh[separator...]
+    // Keep converted text through the last shared stroke boundary. A longer
+    // AZIK match may reach back across the edit (e.g. ch -> cho). Predictions
+    // still use the full fresh reading, so this never locks a candidate.
+    var oldEnd = segments.endIndex
+    var newEnd = fresh.endIndex
+    while live && script == nil && oldEnd > 0 && newEnd > 0 {
+      let old = segments[oldEnd - 1].range.upperBound
+      let new = fresh[newEnd - 1].range.upperBound
+      if old > range.lowerBound || old > new {
+        oldEnd -= 1
+      } else if new > old {
+        newEnd -= 1
+      } else {
+        break
+      }
+    }
+    if live && script == nil && oldEnd > 0 && newEnd > 0 {
+      segments.replaceSubrange(oldEnd..., with: fresh[newEnd...])
     } else {
       segments = fresh
     }

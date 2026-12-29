@@ -5,8 +5,14 @@ private let noRange = NSRange(location: NSNotFound, length: 0)
 private struct Client: TextClient {
   let input: IMKTextInput
   var replacement = noRange
+  var displayed: (text: String, selection: NSRange)?
   func insert(_ text: String) { input.insertText(text, replacementRange: noRange) }
   func mark(_ text: String, selection: NSRange) {
+    if let displayed, displayed.selection == selection,
+      displayed.text.utf16.elementsEqual(text.utf16)
+    {
+      return
+    }
     input.setMarkedText(
       text, selectionRange: selection, replacementRange: replacement)
   }
@@ -54,6 +60,9 @@ public struct InputBridge {
     _ effects: [Effect], editor: inout Editor, prior: Editor? = nil, to input: IMKTextInput
   ) -> InputBridge? {
     var client = Client(input: input)
+    if effects.isEmpty, let prior, prior.active {
+      client.displayed = prior.presentation
+    }
     for event in effects {
       if case .undo(_, let text) = event {
         guard let prior else { return nil }
@@ -127,7 +136,8 @@ public struct PendingUpdate {
     -> InputBridge?
   {
     guard editor.isCurrent(request), owner.status(in: input) == .current else { return nil }
+    let prior = editor
     editor.receive(response, for: request)
-    return InputBridge.prepare([], editor: &editor, to: input)
+    return InputBridge.prepare([], editor: &editor, prior: prior, to: input)
   }
 }

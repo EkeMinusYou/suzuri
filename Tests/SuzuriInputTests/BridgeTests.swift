@@ -190,3 +190,28 @@ private struct Harness {
   h.doc.marked = missing
   #expect(owner.status(in: h.doc) == .ended)
 }
+
+@MainActor @Test func stableMarkedTextDuringLiveConversion() throws {
+  var h = try Harness()
+  h.type("kyp")
+  let first = try #require(h.editor.request)
+  let pending = PendingUpdate(request: first, owner: DraftOwner(h.doc))
+  let result = Response([first.pieces.merged("今日")])
+  let update = pending.prepare(result, editor: &h.editor, to: h.doc)
+  _ = update?.send(h.editor)
+  h.doc.calls = []
+  h.type("h")
+  #expect(h.doc.body.string.hasPrefix("今日"))
+  h.type("a")
+  #expect(h.doc.body.string == "今日は")
+  let job = try #require(h.editor.request)
+  #expect(job.reading == "きょうは" && !job.pieces.contains(where: { $0.fixed }))
+  let next = PendingUpdate(request: job, owner: DraftOwner(h.doc))
+  let same = Response([job.pieces.merged("今日は")], completion: "晴れ")
+  let delivery = next.prepare(same, editor: &h.editor, to: h.doc)
+  _ = delivery?.send(h.editor)
+  #expect(h.doc.calls == ["mark", "mark"])
+  #expect(h.editor.suggestion == "晴れ")
+  h.key("", code: 123)
+  #expect(h.doc.calls.count == 3 && h.doc.selection.location < 3)
+}

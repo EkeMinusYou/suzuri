@@ -29,7 +29,7 @@ private final class Preview {
     label.stringValue =
       error ?? (editor.selecting ? lines.joined(separator: "\n") : editor.suggestion)
     guard !label.stringValue.isEmpty else {
-      window.orderOut(nil)
+      if window.isVisible { window.orderOut(nil) }
       return
     }
     label.textColor = editor.selecting || error != nil ? .labelColor : .secondaryLabelColor
@@ -45,7 +45,7 @@ private final class Preview {
     let x = max(area.minX, min(rect.minX, area.maxX - size.width))
     let y = rect.minY - size.height < area.minY ? rect.maxY : rect.minY - size.height
     window.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
-    window.orderFrontRegardless()
+    if !window.isVisible { window.orderFrontRegardless() }
   }
 }
 
