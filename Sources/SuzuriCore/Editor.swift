@@ -98,6 +98,15 @@ public struct Editor: Sendable {
   public var selecting: Bool { menu != nil }
   public var candidates: [String] { menu?.options.map { render($0).text } ?? [] }
   public var selected: Int { menu?.index ?? 0 }
+  package static let pageSize = 9
+  mutating func chooseRow(_ number: Int) -> Bool {
+    guard let m = menu, (1...Self.pageSize).contains(number) else { return false }
+    let i = m.index / Self.pageSize * Self.pageSize + number - 1
+    guard m.options.indices.contains(i) else { return false }
+    menu?.index = i
+    accept()
+    return true
+  }
   public var pieces: [Piece] { menu?.preview ?? segments }
   public var marked: String { render(pieces).text }
   public var utf16Selection: NSRange { presentation.selection }

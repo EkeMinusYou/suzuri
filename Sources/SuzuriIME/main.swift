@@ -14,36 +14,33 @@ private final class Preview {
   let window = NSPanel(
     contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
     defer: true)
-  let label = NSTextField(labelWithString: "")
+  private let panel = CandidateView()
   init() {
     window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.popUpMenuWindow)))
     window.hasShadow = true
     window.ignoresMouseEvents = true
-    window.contentView?.addSubview(label)
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.contentView = panel
   }
   func show(_ editor: Editor, _ input: IMKTextInput, error: String? = nil) {
-    let first = editor.selected / 8 * 8
-    let lines = editor.candidates.enumerated().dropFirst(first).prefix(8).map {
-      ($0.offset == editor.selected ? "▶  " : "    ") + $0.element
-    }
-    label.stringValue =
-      error ?? (editor.selecting ? lines.joined(separator: "\n") : editor.suggestion)
-    guard !label.stringValue.isEmpty else {
+    let message = error ?? editor.suggestion
+    guard editor.selecting || !message.isEmpty else {
       if window.isVisible { window.orderOut(nil) }
       return
     }
-    label.textColor = editor.selecting || error != nil ? .labelColor : .secondaryLabelColor
-    label.font = .systemFont(ofSize: 16)
-    label.sizeToFit()
-    label.setFrameOrigin(NSPoint(x: 10, y: 6))
-    let size = NSSize(width: label.frame.width + 20, height: label.frame.height + 12)
     var rect = NSRect.zero
     _ = input.attributes(forCharacterIndex: 0, lineHeightRectangle: &rect)
     let area =
       NSScreen.screens.first { $0.frame.contains(rect.origin) }?.visibleFrame ?? NSScreen.main?
       .visibleFrame ?? rect
+    let size = panel.configure(
+      candidates: error == nil ? editor.candidates : [], selected: editor.selected,
+      pageSize: Editor.pageSize, message: message, isError: error != nil,
+      maxWidth: min(580, area.width))
     let x = max(area.minX, min(rect.minX, area.maxX - size.width))
-    let y = rect.minY - size.height < area.minY ? rect.maxY : rect.minY - size.height
+    let below = rect.minY - size.height - 3
+    let y = max(area.minY, min(area.maxY - size.height, below < area.minY ? rect.maxY + 3 : below))
     window.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
     if !window.isVisible { window.orderFrontRegardless() }
   }

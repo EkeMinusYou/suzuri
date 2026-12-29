@@ -304,3 +304,18 @@ func referenceAZIKReadings() throws {
   e.receive(response, for: job)
   #expect(e.candidates.isEmpty && e.marked == "きょうはあめです？")
 }
+
+@Test func chooseCandidateNumberOnCurrentPage() throws {
+  var e = try editor()
+  let settings = Settings(rules: e.rules)
+  e.feed("kyp")
+  let job = try #require(e.request)
+  e.receive(Response((1...12).map { job.pieces.merged("候補\($0)") }), for: job)
+  _ = e.act(.space)
+  for _ in 0..<Editor.pageSize { _ = e.act(.next) }
+  #expect(e.marked == "候補10")
+  let effects = e.key("2", character: "2", settings: settings)
+  #expect(effects.isEmpty && !e.selecting && e.marked == "候補11")
+  _ = e.key("2", character: "2", settings: settings)
+  #expect(e.raw == "kyp2")
+}

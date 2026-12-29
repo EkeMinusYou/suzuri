@@ -118,6 +118,11 @@ extension Editor {
       return insert(ch)
     }
     if let action { return act(action) }
+    if selecting, !settings.disabled.contains(specific), let ch = character,
+      name == String(ch), let number = Int(name), chooseRow(number)
+    {
+      return []
+    }
     if let ch = character { return insert(ch) }
     return [.pass]
   }
