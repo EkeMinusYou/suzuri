@@ -125,19 +125,22 @@ extension Store {
         guard let split = line.range(of: " /"), split.lowerBound != line.startIndex else {
           continue
         }
-        let key = String(line[..<split.lowerBound])
-        var block = false
+        let head = String(line[..<split.lowerBound])
+        var suffix = ""
         for item in line[split.upperBound...].split(separator: "/") {
           if item.first == "[" {
-            block = true
+            suffix = String(item.dropFirst())
             continue
           }
-          if block {
-            if item == "]" { block = false }
+          if item == "]", !suffix.isEmpty {
+            suffix = ""
             continue
           }
+          // Preserve the exact inflected form of a constrained SKK block.
+          let key = suffix.isEmpty || !SKK.okuri(head) ? head : String(head.dropLast()) + suffix
           let fields = item.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
-          guard let word = SKK.decode(String(fields[0])), !word.isEmpty else { continue }
+          guard let stem = SKK.decode(String(fields[0])), !stem.isEmpty else { continue }
+          let word = stem + suffix
           let note = fields.count > 1 ? SKK.decode(String(fields[1])) ?? "" : ""
           valid = true
           let pair = [key, word]

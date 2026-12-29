@@ -649,7 +649,7 @@ public struct Editor: Sendable {
       return registrationInput(action, lookup: lookup) { $0.act(action, lookup: lookup) }
     }
     if confirmingRemoval { return confirmRemoval(action, character: nil, lookup: lookup) }
-    if action == .unregister, let menu {
+    if action == .unregister, let menu, menu.whole {
       let key = registrationKeyName
       var word = menu.options[menu.index].surface
       if let suffix = splitOkuri(parsed())?.suffix, word.hasSuffix(suffix) {
@@ -661,7 +661,7 @@ public struct Editor: Sendable {
       return []
     }
     if action == .complete || action == .previousCompletion, !selecting, converting || abbrev {
-      guard okuriStart == nil, locked.isEmpty else { return [] }
+      guard okuriStart == nil, locked.isEmpty else { return abbrev ? [] : [.pass] }
       let range = abbreviationRange ?? 0..<strokes.count
       guard !range.isEmpty else { return [] }
       let keys: [String]
@@ -677,7 +677,7 @@ public struct Editor: Sendable {
         keys =
           abbrev
           ? matches : matches.filter { $0.allSatisfy { ("ぁ"..."ゖ").contains($0) || $0 == "ー" } }
-        guard !keys.isEmpty else { return [] }
+        guard !keys.isEmpty else { return abbrev ? [] : [.pass] }
         index = action == .complete ? 0 : keys.count - 1
       }
       edit(range, keys[index].map { Stroke(char: $0, literal: abbrev) })

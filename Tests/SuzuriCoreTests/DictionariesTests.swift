@@ -13,6 +13,7 @@ import Testing
   try db.register("あ", word: "亜")
   #expect(try db.recent() == [["あ", "亜"]])
   try db.importSKK("あ /阿;注釈/\nかk /書/[く/書/]/")
+  #expect(try db.contains("かく", "書く"))
   try db.register("url", word: "a/b;c")
   let clone = try Store(url: dir.appendingPathComponent("two"))
   try clone.importSKK(db.exportSKK())
