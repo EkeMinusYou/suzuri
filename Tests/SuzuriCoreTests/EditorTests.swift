@@ -111,8 +111,11 @@ private struct Fake: TextClient {
 @Test func modesAndManualOnly() throws {
   var e = try editor()
   e.feed("kyp")
-  _ = e.act(.kana)
-  #expect(e.marked == "キョウ")
+  guard case .commit(let kana) = e.act(.kana).first else {
+    Issue.record("Missing katakana commit")
+    return
+  }
+  #expect(kana.text == "キョウ" && !e.active && !e.converting)
   _ = e.act(.direct)
   #expect(e.direct)
   _ = e.act(.abbrev)

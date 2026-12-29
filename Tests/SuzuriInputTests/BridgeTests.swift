@@ -388,3 +388,31 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   h.type("ha")
   #expect(h.editor.request?.reading == "きょうは")
 }
+
+@MainActor @Test func oneAtSignCommitsAllReadingAsKatakana() throws {
+  for (name, preview) in [("@", "今日"), ("shift-2", "キョウ"), ("shift-@", "京")] {
+    var h = try Harness()
+    h.type(":kyp")
+    let job = try #require(h.editor.request)
+    let pending = PendingUpdate(request: job, owner: DraftOwner(h.doc))
+    let result = Response([job.pieces.merged(preview)])
+    let update = pending.prepare(result, editor: &h.editor, to: h.doc)
+    _ = update?.send(h.editor)
+    if name == "shift-@" { h.key(" ", code: 49) }
+    let flags: NSEvent.ModifierFlags = name == "@" ? [] : .shift
+    let key = try #require(
+      InputKey(code: 19, flags: flags, characters: "@", unmodified: name == "shift-2" ? "2" : "@"))
+    let effects = h.editor.key(key.name, character: key.character, settings: h.settings)
+    let delivery = try #require(InputBridge.prepare(effects, editor: &h.editor, to: h.doc))
+    #expect(delivery.send(h.editor))
+    #expect(h.doc.body.string == "キョウ" && h.doc.marked == missing && !h.editor.converting)
+    #expect(pending.prepare(result, editor: &h.editor, to: h.doc) == nil)
+    h.type("ha")
+    #expect(h.doc.body.string == "キョウは")
+  }
+  var h = try Harness()
+  h.type(":kyp/Git@Hub")
+  h.key("\r", code: 36)
+  h.type("ha@")
+  #expect(h.doc.body.string == "キョウ Git@Hub ハ" && h.doc.marked == missing)
+}

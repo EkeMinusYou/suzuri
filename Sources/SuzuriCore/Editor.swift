@@ -529,6 +529,21 @@ public struct Editor: Sendable {
       after: slice(range.upperBound..<strokes.count), originalSelection: m.originalSelection)
   }
   public mutating func act(_ action: Action) -> [Effect] {
+    if action == .kana && converting && active && !abbrev {
+      // Convert the original reading even when the live preview is already
+      // katakana. Preserve literal runs and do not accept a selected homophone.
+      let source = okuriStart == nil ? rules.parse(strokes, 0..<strokes.count) : parsed()
+      menu = nil
+      segments = source.map { part in
+        guard !part.fixed else { return part }
+        var kana = part
+        kana.text =
+          part.reading.applyingTransform(.hiraganaToKatakana, reverse: false) ?? part.reading
+        return kana
+      }
+      manual = true
+      return commit()
+    }
     if let start = okuriStart, !selecting {
       switch action {
       case .backspace where start == cursor, .cancel:

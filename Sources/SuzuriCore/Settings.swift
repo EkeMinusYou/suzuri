@@ -18,7 +18,7 @@ public struct Settings: Sendable {
     "kana": .japanese, "eisu": .direct,
     "shift-f8": .japanese, "shift-f10": .direct, "ctrl-/": .reconvert, "ctrl-shift-r": .undo,
     "selecting.x": .previous, "selecting.shift-x": .previous,
-    "/": .abbrev, "shift-2": .kana, "@": .kana, "shift-l": .wide,
+    "/": .abbrev, "shift-2": .kana, "shift-@": .kana, "@": .kana, "shift-l": .wide,
   ]
   public init(rules: Rules) { self.rules = rules }
   public init(folder: URL, app: String) throws {
