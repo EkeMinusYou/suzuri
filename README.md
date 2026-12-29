@@ -14,7 +14,7 @@ macOS 向けのローカル日本語 IME。現在は Apple Silicon 用の開発�
 | `/GitHub` → Enter | 「GitHub」をそのまま確定してかな入力に戻る |
 | `::` / `z/` | 「:」 / 「・」 |
 
-通常入力では完成したかなが既に確定しているので、Enter は改行・送信になる。未確定の読みが残る場合は Enter で確定する。変換開始は右親指の `:` を1回押す。変換中は ▽、候補選択中は ▼ が付き、確定時に消える。変換の開始文字は config.toml の conversionKey、一時英数入力は keybindings.toml の abbrev で変更する。live を false にすると指定範囲でも Space まで読みを表示する。
+通常入力では完成したかなが既に確定しているので、Enter は改行・送信になる。未確定の読みが残る場合は Enter で確定する。変換開始は右親指の `:` を1回押す。変換中と Abbrev 中は ▽、候補選択中は ▼ が付き、確定時に消える。変換の開始文字は config.toml の conversionKey、一時英数入力は keybindings.toml の abbrev で変更する。live を false にすると指定範囲でも Space まで読みを表示する。
 
 ## インストールしないテスト
 

@@ -141,7 +141,7 @@ public struct Editor: Sendable {
     let end = layout.positions[menu?.target.upperBound ?? cursor] ?? layout.text.count
     let start = menu.flatMap { layout.positions[$0.target.lowerBound] } ?? end
     let marker =
-      converting ? (selecting ? "▼" : "▽") : (abbrev && !active ? "/" : "")
+      selecting ? "▼" : (converting || abbrev ? "▽" : "")
     let location = layout.text.prefix(start).utf16.count
     return (
       marker + layout.text,

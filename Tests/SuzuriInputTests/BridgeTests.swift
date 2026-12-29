@@ -164,7 +164,7 @@ private struct Harness {
   h.type("/a!")
   h.key(" ", code: 49, flags: .shift)
   h.type("b")
-  #expect(h.doc.body.string == "・a! b")
+  #expect(h.doc.body.string == "・▽a! b")
   let handled = h.key("\r", code: 36)
   #expect(handled && !h.editor.active && !h.editor.abbrev)
   let calls = h.doc.calls
@@ -282,7 +282,10 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   h.editor.conversionKey = ":"
   h.type("z/")
   #expect(h.doc.body.string == "・" && !h.editor.abbrev)
-  h.type("/GitHub")
+  h.type("/")
+  #expect(h.doc.body.string == "・▽")
+  h.type("GitHub")
+  #expect(h.doc.body.string == "・▽GitHub" && h.doc.selection.location == 8)
   h.key(" ", code: 49)
   h.type("https://a:b")
   #expect(h.editor.request == nil && h.editor.abbrev)
@@ -291,6 +294,7 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   h.type("ha")
   #expect(h.doc.body.string.hasSuffix("a:bは"))
   h.type(":kyp/Swift")
+  #expect(h.doc.body.string.hasSuffix("▽きょう Swift"))
   h.key("\r", code: 36)
   let job = try #require(h.editor.request)
   #expect(job.pieces.filter(\.fixed).surface == "Swift")
