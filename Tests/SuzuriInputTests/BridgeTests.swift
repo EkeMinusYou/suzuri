@@ -311,29 +311,73 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   #expect(h.doc.body.string.hasSuffix("はきょう Swift は"))
 }
 
-@MainActor @Test func spaceReusesTheSamePredictionBeforeAndDuringWork() throws {
+@MainActor @Test func spaceWaitsForLiveRankingWithoutShowingProvisionalRows() async throws {
   var h = try Harness()
   h.type(":kyp")
   let request = try #require(h.editor.request)
   let work = PredictionWork(request) {
-    try? await Task.sleep(for: .milliseconds(5))
+    try? await Task.sleep(for: .milliseconds(65))
     return Response([request.pieces.merged("京"), request.pieces.merged("今日")])
   }
   defer { work.cancel() }
-  #expect(work.forMenu(timeout: .nanoseconds(0)) == nil)
   _ = h.editor.act(.space)
   let menu = try #require(h.editor.request)
   #expect(work.matches(menu))
-  let response = try #require(work.forMenu(timeout: .seconds(1)))
-  h.editor.receive(response, for: menu, openingMenu: true)
+  h.editor.deferMenu()
+  #expect(h.editor.candidates.isEmpty && h.editor.marked == "きょう")
+  _ = h.editor.act(.space)
+  let response: Response = await withCheckedContinuation { continuation in
+    work.deliver = { continuation.resume(returning: $0) }
+    work.requestMenu()
+  }
+  h.editor.receive(response, for: menu)
   #expect(h.editor.candidates.prefix(2) == ["京", "今日"])
   #expect(h.editor.request == nil)
-  _ = h.editor.act(.space)
   #expect(h.editor.marked == "今日")
   _ = h.editor.act(.cancel)
   _ = h.editor.type("a")
   let changed = try #require(h.editor.request)
   #expect(!work.matches(changed))
+}
+
+@MainActor @Test func menuDeadlineRestoresFallbackAndIgnoresLateWork() async throws {
+  var h = try Harness()
+  h.type(":kyp")
+  _ = h.editor.act(.space)
+  let job = try #require(h.editor.request)
+  let fallback = h.editor.candidates
+  h.editor.deferMenu()
+  let work = PredictionWork(job) {
+    try? await Task.sleep(for: .seconds(5))
+    return Response([job.pieces.merged("京")])
+  }
+  defer { work.cancel() }
+  let response: Response = await withCheckedContinuation { continuation in
+    work.deliver = { continuation.resume(returning: $0) }
+    work.requestMenu(timeout: .milliseconds(5))
+  }
+  h.editor.receive(response, for: job)
+  h.editor.receive(Response([job.pieces.merged("京")]), for: job)
+  #expect(h.editor.candidates == fallback && h.editor.request == nil)
+}
+
+@MainActor @Test func pendingMenuCanBeCancelledOrCommitted() throws {
+  var h = try Harness()
+  h.type(":kyp")
+  _ = h.editor.act(.space)
+  let job = try #require(h.editor.request)
+  h.editor.deferMenu()
+  var cancelled = h.editor
+  _ = cancelled.act(.cancel)
+  cancelled.receive(Response([job.pieces.merged("京")]), for: job)
+  #expect(!cancelled.selecting && cancelled.marked == "きょう")
+  guard case .commit(let event) = h.editor.act(.enter).first else {
+    Issue.record("Enter did not commit")
+    return
+  }
+  #expect(event.text == "きょう")
+  h.editor.receive(Response([job.pieces.merged("京")]), for: job)
+  #expect(!h.editor.active && !h.editor.selecting)
 }
 
 @MainActor @Test func nestedKeyDuringSelectionQuerySupersedesLiveConversion() throws {

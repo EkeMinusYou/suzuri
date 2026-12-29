@@ -131,11 +131,20 @@ final class Controller: IMKInputController, @unchecked Sendable {
       await pipeline.save(events, enabled: enabled)
     }
   }
-  private func update(_ input: IMKTextInput, _ effects: [Effect], prior: Editor? = nil) -> Bool {
+  private func update(
+    _ input: IMKTextInput, _ effects: [Effect], prior: Editor? = nil,
+    canDefer: Bool = false
+  ) -> Bool {
     if editor.selecting, let request = editor.request {
       let prediction = predictionFor(request)
-      if prior?.selecting != true, let result = prediction.forMenu() {
-        editor.receive(result, for: request, openingMenu: true)
+      if prior?.selecting != true {
+        if canDefer {
+          editor.deferMenu()
+          prediction.requestMenu()
+        } else {
+          editor.receive(
+            prediction.synchronousMenu() ?? Response([]), for: request, openingMenu: true)
+        }
       }
     }
     if editor.request == nil {
@@ -194,13 +203,15 @@ final class Controller: IMKInputController, @unchecked Sendable {
       guard let input = source as? IMKTextInput, let event = keyEvent, event.type == .keyDown else {
         return false
       }
+      var canDefer = false
       if let owner {
         switch owner.status(in: input) {
         case .ended: abandon()
         case .outside:
           let events = editor.commit()
           _ = update(input, events)
-        case .current, .unavailable: break
+        case .current: canDefer = true
+        case .unavailable: break
         }
       }
       if !editor.hasMarkedText && !editor.abbrev { refresh(input) }
@@ -211,7 +222,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
       else { return false }
       let prior = editor
       let actions = editor.key(key.name, character: key.character, settings: settings)
-      return update(input, actions, prior: prior)
+      return update(input, actions, prior: prior, canDefer: canDefer)
     }
   }
   // The host has already disposed of the marked range. Inserting again could

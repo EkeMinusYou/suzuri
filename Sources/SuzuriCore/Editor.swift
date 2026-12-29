@@ -90,6 +90,17 @@ public struct Editor: Sendable {
   private var segments = [Piece]()
   private var choices = [[Piece]]()
   private var menu: Menu?
+  private var deferredMenu: Menu?
+  private var pendingSteps = 0
+
+  // Keep the visible draft intact until the ranked menu is available.
+  package mutating func deferMenu() {
+    guard menu?.needsPrediction == true else { return }
+    deferredMenu = menu
+    pendingSteps = 0
+    menu = nil
+  }
+
   private var exceptions = Set<Int>()
   private var previous: (Commit, [Stroke], String)?
   private var manual = false
@@ -193,12 +204,20 @@ public struct Editor: Sendable {
       }
       return start == strokes.count && next == nil
     }
-    if var pending = menu {
-      if openingMenu, let first = valid.first {
-        choices = valid
-        exceptions.formUnion(result.exceptions)
-        if !result.dictionary.isEmpty { dictionary = result.dictionary }
-        pending.options = options(first, whole: true)
+    if var pending = deferredMenu ?? menu {
+      let deferred = deferredMenu != nil
+      deferredMenu = nil
+      if deferred || openingMenu {
+        if let first = valid.first {
+          choices = valid
+          exceptions.formUnion(result.exceptions)
+          if !result.dictionary.isEmpty { dictionary = result.dictionary }
+          pending.options = options(first, whole: true)
+        }
+        if deferred {
+          let count = pending.options.count
+          pending.index = (pendingSteps % count + count) % count
+        }
         pending.needsPrediction = false
         menu = pending
         return
@@ -320,6 +339,7 @@ public struct Editor: Sendable {
     choices = []
     exceptions = []
     menu = nil
+    deferredMenu = nil
     beforeAbbrev = nil
     manual = false
     invalidate()
@@ -395,6 +415,7 @@ public struct Editor: Sendable {
     return insert(ch)
   }
   mutating func insert(_ ch: Character) -> [Effect] {
+    deferredMenu = nil
     if direct { return [.pass] }
     if ch == conversionKey && !abbrev && !completesRule(ch) {
       if converting && !selecting && active && cursor == strokes.count && locked.isEmpty {
@@ -524,6 +545,16 @@ public struct Editor: Sendable {
       after: slice(range.upperBound..<strokes.count), originalSelection: m.originalSelection)
   }
   public mutating func act(_ action: Action) -> [Effect] {
+    if let pending = deferredMenu {
+      switch action {
+      case .space, .next, .previous:
+        pendingSteps += action == .previous ? -1 : 1
+        return []
+      case .cancel: menu = pending
+      default: break
+      }
+      deferredMenu = nil
+    }
     if action == .kana && converting && active && !abbrev {
       // Convert the original reading even when the live preview is already
       // katakana. Preserve literal runs and do not accept a selected homophone.
