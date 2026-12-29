@@ -76,8 +76,8 @@ public actor Pipeline {
     guard !Task.isCancelled else { return Response([]) }
     var converter = Converter()
     if let english { converter.englishLookup = { english.contains($0) } }
-    if let store {
-      try? store.refreshEpoch()
+    try? store?.refreshEpoch()
+    if job.automaticEnglish, let store {
       let raw = Array(job.raw.suffix(64))
       var probes = Set<String>()
       for i in raw.indices {

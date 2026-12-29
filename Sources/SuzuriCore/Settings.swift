@@ -5,6 +5,7 @@ public struct Settings: Sendable {
   public var live = true, autoCommit = true, spacing = true, learning = true, direct = false,
     completion = true
   public var dictionary = ""
+  public var conversionKey: Character = ":"
   fileprivate var disabled = Set<String>()
   public var bindings: [String: Action] = [
     "return": .enter, "space": .space, "shift-space": .explicitSpace, "escape": .cancel,
@@ -83,6 +84,9 @@ public struct Settings: Sendable {
         } else if section == "symbols" {
           guard let str, !str.isEmpty, name.count == 1 else { throw error }
           self.rules.symbols[name] = str
+        } else if name == "conversionKey", section.isEmpty {
+          guard let str, str.count == 1, let key = str.first, !key.isWhitespace else { throw error }
+          conversionKey = key
         } else if name == "dictionary", section.isEmpty, let str {
           dictionary = str
         } else {
@@ -117,11 +121,12 @@ extension Editor {
     if let ch = character, ch != " ", abbrev || (action != nil && completesRule(ch)) {
       return insert(ch)
     }
+    if let ch = character, ch == conversionKey, !abbrev && !direct { return insert(ch) }
     if let action { return act(action) }
     if selecting, !settings.disabled.contains(specific), let ch = character,
       name == String(ch), let number = Int(name), chooseRow(number)
     {
-      return []
+      return converting ? commit() : []
     }
     if let ch = character { return insert(ch) }
     return [.pass]
@@ -139,13 +144,14 @@ extension Editor {
     for effect in effects {
       switch effect {
       case .commit(let event): client.insert(event.text)
+      case .verbatim(let text): client.insert(text)
       case .restoreSelection(let text): client.insert(text)
       case .pass: return false
       case .clear: client.mark("", selection: NSRange(location: 0, length: 0))
       default: break
       }
     }
-    if active {
+    if hasMarkedText {
       let display = presentation
       client.mark(display.text, selection: display.selection)
     }

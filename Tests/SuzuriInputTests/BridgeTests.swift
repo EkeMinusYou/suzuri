@@ -226,3 +226,76 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   if !h.key("\r", code: code) { submissions += 1 }
   #expect(submissions == 1 && h.doc.calls.filter { $0 == "insert" }.count == 1)
 }
+
+@MainActor @Test func onlyMarkedRangeConverts() throws {
+  var h = try Harness()
+  h.editor.conversionKey = h.settings.conversionKey
+  h.type("ha")
+  #expect(h.doc.body.string == "は" && h.doc.marked == missing && h.editor.request == nil)
+  h.key(":", flags: .shift)
+  #expect(h.doc.body.string == "は▽" && h.editor.request == nil)
+  h.type("kyp")
+  let job = try #require(h.editor.request)
+  #expect(job.reading == "きょう" && job.context == "は")
+  let pending = PendingUpdate(request: job, owner: DraftOwner(h.doc))
+  let response = Response([job.pieces.merged("今日"), job.pieces.merged("京")])
+  let update = pending.prepare(response, editor: &h.editor, to: h.doc)
+  _ = update?.send(h.editor)
+  #expect(h.doc.body.string == "は▽今日" && h.doc.selection.location == 4)
+  h.key(" ", code: 49)
+  #expect(h.doc.body.string == "は▼今日" && h.doc.selection == NSRange(location: 2, length: 2))
+  h.key(" ", code: 49)
+  #expect(h.doc.body.string == "は▼京")
+  h.type("ha")
+  #expect(h.doc.body.string == "は京は" && h.doc.marked == missing)
+  #expect(h.editor.request == nil && !h.editor.converting)
+  #expect(pending.prepare(response, editor: &h.editor, to: h.doc) == nil)
+}
+
+@MainActor @Test func scopedEnterEscapeAndLiteralMarkers() throws {
+  var h = try Harness()
+  h.editor.conversionKey = ":"
+  h.type("::")
+  #expect(h.doc.body.string == ":" && h.doc.marked == missing)
+  h.type(":")
+  h.key("", code: 51)
+  #expect(h.doc.body.string == ":" && h.doc.marked == missing)
+  h.type(":kyp")
+  h.key(" ", code: 49)
+  h.key("", code: 53)
+  #expect(h.doc.body.string == ":▽きょう")
+  let commit = h.key("\r", code: 36)
+  #expect(commit && h.doc.body.string == ":きょう" && h.doc.marked == missing)
+  let idle = h.key("\r", code: 36)
+  #expect(!idle)
+  h.type(":kyp")
+  h.key(" ", code: 49)
+  let accepted = h.key("\r", code: 36)
+  #expect(accepted && h.doc.body.string == ":きょう今日" && h.doc.marked == missing)
+  h.key("r", flags: [.control, .shift])
+  #expect(h.doc.body.string == ":きょう▽今日")
+  h.key("\r", code: 36)
+  #expect(h.doc.body.string == ":きょう今日")
+}
+
+@MainActor @Test func slashMarksOnlyLiteralText() throws {
+  var h = try Harness()
+  h.editor.conversionKey = ":"
+  h.type("z/")
+  #expect(h.doc.body.string == "・" && !h.editor.abbrev)
+  h.type("/GitHub")
+  h.key(" ", code: 49)
+  h.type("https://a:b")
+  #expect(h.editor.request == nil && h.editor.abbrev)
+  let done = h.key("\r", code: 36)
+  #expect(done && h.doc.body.string == "・GitHub https://a:b" && h.doc.marked == missing)
+  h.type("ha")
+  #expect(h.doc.body.string.hasSuffix("a:bは"))
+  h.type(":kyp/Swift")
+  h.key("\r", code: 36)
+  let job = try #require(h.editor.request)
+  #expect(job.pieces.filter(\.fixed).surface == "Swift")
+  h.type("ha")
+  h.key("\r", code: 36)
+  #expect(h.doc.body.string.hasSuffix("はきょう Swift は"))
+}

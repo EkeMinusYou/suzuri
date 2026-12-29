@@ -108,6 +108,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
       focused = true
     }
     editor.rules = settings.rules
+    editor.conversionKey = settings.conversionKey
     editor.live = settings.live
     editor.autoCommit = settings.autoCommit
     editor.spacing = settings.spacing
@@ -135,7 +136,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
     save(effects)
     let handled = delivery.send(editor)
     preview.show(editor, input, error: error)
-    owner = editor.active ? DraftOwner(input) : nil
+    owner = editor.hasMarkedText ? DraftOwner(input) : nil
     if handled, let request = editor.request, let owner {
       let pending = PendingUpdate(request: request, owner: owner)
       let config = settings
@@ -169,7 +170,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
         case .current, .unavailable: break
         }
       }
-      if !editor.active && !editor.abbrev { refresh(input) }
+      if !editor.hasMarkedText && !editor.abbrev { refresh(input) }
       guard
         let key = InputKey(
           code: event.keyCode, flags: event.modifierFlags, characters: event.characters,

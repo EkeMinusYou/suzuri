@@ -67,6 +67,7 @@ public struct Converter: Sendable {
     ].map { ($0.lowercased(), $0) })
   public init() {}
   private func mixed(_ job: Request) -> [Piece] {
+    guard job.automaticEnglish else { return job.pieces }
     let keys = job.raw.map { Stroke(char: $0, literal: false) }
     let command =
       job.app.lowercased().contains("terminal") || job.app.lowercased().contains("iterm")

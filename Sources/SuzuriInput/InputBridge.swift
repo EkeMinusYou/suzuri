@@ -60,16 +60,16 @@ public struct InputBridge {
     _ effects: [Effect], editor: inout Editor, prior: Editor? = nil, to input: IMKTextInput
   ) -> InputBridge? {
     var client = Client(input: input)
-    if effects.isEmpty, let prior, prior.active {
+    if effects.isEmpty, let prior, prior.hasMarkedText {
       client.displayed = prior.presentation
     }
     for event in effects {
       if case .undo(_, let text) = event {
         guard let prior else { return nil }
-        let range = prior.active ? input.markedRange() : input.selectedRange()
+        let range = prior.hasMarkedText ? input.markedRange() : input.selectedRange()
         let length = text.utf16.count
         guard range.location != NSNotFound, range.location >= length,
-          range.length == prior.marked.utf16.count
+          range.length == prior.presentation.text.utf16.count
         else {
           editor = prior
           return nil
@@ -77,7 +77,7 @@ public struct InputBridge {
         let r = NSRange(location: range.location - length, length: length + range.length)
         guard
           input.attributedSubstring(from: r)?.string.utf16.elementsEqual(
-            (text + prior.marked).utf16) == true
+            (text + prior.presentation.text).utf16) == true
         else {
           editor = prior
           return nil

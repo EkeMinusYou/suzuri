@@ -34,6 +34,16 @@ public struct Rules: Sendable {
       longest = max(longest, key.count)
     }
   }
+  // A shorter complete rule (ch) must wait while a longer one (cho) is possible.
+  func pendingStart(_ keys: [Stroke], pieces: [Piece]) -> Int {
+    for part in pieces where keys.count - part.range.lowerBound < longest {
+      let suffix = keys[part.range.lowerBound...]
+      if !suffix.contains(where: { $0.literal }), prefixes.contains(String(suffix.map(\.char))) {
+        return part.range.lowerBound
+      }
+    }
+    return keys.count
+  }
   func match(_ keys: ArraySlice<Stroke>) -> (String, Int)? {
     var best: (String, Int)?
     var s = ""

@@ -1,0 +1,68 @@
+import Foundation
+import SuzuriCore
+import Testing
+
+@Test func pendingKanaAndNoAutomaticEnglish() throws {
+  let rules = try Rules("ch,ちゅう\ncho,ちょ\n;,っ\nto,と\ngi,ぎ\nto,と\nz ,　")
+  var e = Editor(rules: rules)
+  e.conversionKey = ":"
+  #expect(e.feed("ch").isEmpty && e.request == nil)
+  let output = e.feed("o;toz ").compactMap { effect -> String? in
+    guard case .verbatim(let text) = effect else { return nil }
+    return text
+  }.joined()
+  #expect(output == "ちょっと　" && !e.active)
+  e.feed(":gito")
+  let job = try #require(e.request)
+  #expect(Converter().reading(job) == "ぎと")
+  #expect(e.marked == "ぎと")
+}
+
+@Test func manualConversionWithinScope() throws {
+  var e = try editor()
+  e.live = false
+  e.conversionKey = ":"
+  e.feed(":kyp")
+  let job = try #require(e.request)
+  e.receive(Converter().predict(job), for: job)
+  #expect(e.marked == "きょう")
+  _ = e.act(.space)
+  #expect(e.marked == "今日")
+  _ = e.act(.cancel)
+  #expect(e.marked == "きょう")
+  _ = e.act(.cancel)
+  #expect(!e.converting && !e.active)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SUZURI_RULES"] != nil))
+func allReferenceRulesWorkInPlainInput() throws {
+  let path = try #require(ProcessInfo.processInfo.environment["SUZURI_RULES"])
+  let source = try String(contentsOfFile: path, encoding: .utf8)
+  let rules = try Rules(source)
+  let settings = Settings(rules: rules)
+  var expected = [String: String]()
+  for line in source.split(whereSeparator: \.isNewline) where line.first != "#" {
+    let fields = line.split(separator: ",", omittingEmptySubsequences: false).map {
+      $0.replacingOccurrences(of: "&comma;", with: ",")
+    }
+    expected[fields[0]] = fields[1]
+  }
+  expected["yorosikune"] = "よろしくね"
+  expected["cho;to"] = "ちょっと"
+  for (keys, reading) in expected {
+    var e = Editor(rules: rules)
+    e.conversionKey = settings.conversionKey
+    var output = ""
+    for ch in keys {
+      for event in e.key(ch == " " ? "space" : String(ch), character: ch, settings: settings) {
+        if case .verbatim(let text) = event {
+          output += text
+        } else {
+          Issue.record("Unexpected effect for \(keys)")
+        }
+      }
+      #expect(e.request == nil)
+    }
+    #expect(output + e.marked == reading, "Input: \(keys)")
+  }
+}
