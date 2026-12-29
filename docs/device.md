@@ -4,12 +4,14 @@
 
 ## 配置と解除
 
-1. README の手順でビルドし、`codesign --verify --strict .build/SuzuriDev.app` と `otool -L .build/SuzuriDev.app/Contents/MacOS/SuzuriIME` で署名とリンク先を確認する。
+1. README の手順でビルドし、`Tools/check-app.sh` で .build 内のアプリを再検査する。
 2. 配置の承認後に限り `Tools/install-dev.sh` を実行する。配置先は `~/Library/Input Methods/SuzuriDev.app`。既存ファイルがあれば中断する。登録、切り替え、常駐プロセスの停止は含まない。
 3. 配置のみを取り消す場合は Finder で上記の開発版アプリだけをゴミ箱に移す。入力ソースに追加した場合は先に通常の入力ソースに戻し、システム設定のキーボードから Suzuri Dev だけを入力ソースから外す。使用中のアプリは無理に削除しない。設定・履歴・macSKK は保持する。
 4. 実際の有効化と入力試験は、日常利用に影響しないテスト用アカウントまたは利用者が選んだ時間帯で行う。システム設定に表示されない場合は作業を記録し、強制終了や自動ログアウトを行わない。
 
 ## 入力ソースを切り替えずに行う検証
+
+`Tools/check-app.sh` は署名、リンク先、同梱辞書の索引を確認する。続けて実行ファイルを --self-check で起動し、Controller の解決、かな規則の読み込み、モデル同梱時の「京都で働く」への変換、一時 DB への記録と取り消しを確認する。AppKit のイベントループと IMK サーバーを起動する前に終了する。
 
 リポジトリのルートで `nice -n 10 swift test -j 2 --filter SuzuriInputTests` を実行する。IMKTextInput を実装したメモリ上の文書に対して、実行ファイルと同じ SuzuriInput を使用する。キーコードと修飾キーを引数で渡し、NSEvent は生成・送信しない。
 

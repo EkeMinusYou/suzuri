@@ -29,17 +29,19 @@ nice -n 10 swift test -c release -j 2
 nice -n 10 .build/release/suzuri "$SUZURI_RULES" githubdepushsuru '<space>'
 /usr/bin/time -l nice -n 10 .build/release/evaluate "$SUZURI_MODEL" "$SUZURI_RULES"
 Tools/build-app.sh
+Tools/check-app.sh
 ```
 
-ビルド結果は `.build/SuzuriDev.app`。指定した AZIK ファイルをコピーし、元ファイルには書き込まない。モデル未指定時は辞書と読みだけで動作する。アプリはアドホック署名で、この Mac の Homebrew libzstd に動的リンクする。macOS 13 を最小ターゲットにしているが、手元の libzstd は macOS 27 用で、旧 OS での動作は未確認。
+ビルド結果は `.build/SuzuriDev.app`。指定した AZIK ファイルをコピーし、元ファイルには書き込まない。モデル未指定時は辞書と読みだけで動作する。ビルド時に libzstd とライセンスを同梱し、アドホック署名とオフライン検査が成功してからビルド結果を置き換える。check-app.sh で再検査できる。macOS 13 を最小ターゲットにしているが、手元の libzstd は macOS 27 用で、旧 OS での動作は未確認。
 
 - 重みは Miwa-Keita の [zenz-v3.5-xsmall-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf)（CC BY-SA 4.0、無変更）。参照用 llama.cpp は組み込まない。
 - [SKK-JISYO.L](https://github.com/skk-dev/dict/blob/0a164e6b990c5eb5b59eb7d8789f08865dc2f644/SKK-JISYO.L)（SKK Development Team ほか、GPL-2.0-or-later）の読みと表記を検索用 SQLite に変換する。元ファイル、ライセンスと変換スクリプトを開発版に同梱する。送り仮名と注釈の対応は限定的。
-- 文章補完は独立した文字 n-gram モデルを使用。短い定型文を中心に学習しており、自由な長文生成には対応しない。
+- 英単語の判定には、利用できる場合に限り /usr/share/dict/words も読み取り専用で使う。
+- 文章補完は定型文の文字 n-gram とアプリ別の確定履歴を使う。学習と補完が有効な場合、同じアプリで繰り返し確定した日本語の続きも最大 20 文字まで提案する。Tab で採用する。
 
 ## 開発版設定
 
-任意で `~/.config/suzuri-dev/` に配置する。入力開始時に読み直す。構文エラー時は直前の設定を維持する。設定では TOML のうち、下記形式のテーブル、真偽値、エスケープなしの二重引用符付き文字列、行コメントに対応する。
+任意で `~/.config/suzuri-dev/` に配置する。入力開始時に読み直す。構文エラー時は直前の有効な設定を維持する。初回から読み込めない場合は学習を停止する。設定では TOML のうち、下記形式のテーブル、真偽値、エスケープなしの二重引用符付き文字列、行コメントに対応する。
 
 **config.toml**
 
@@ -70,6 +72,6 @@ spacing = false
 "ctrl-p" = "previous"
 ```
 
-共通キーのほか idle / composing / selecting / abbrev / direct を指定できる。[既定値](Sources/SuzuriCore/Settings.swift)も参照。Ctrl+J は常に通過する。kana-rule.conf があれば同梱版より優先し、同じキーは最後の規則を使う。
+共通キーのほか idle / composing / selecting / abbrev / direct を指定できる。[既定値](Sources/SuzuriCore/Settings.swift)も参照。キーに "none" を割り当てると、その状態での既定の割り当てを解除できる。Ctrl+J は常に通過する。kana-rule.conf があれば同梱版より優先し、同じキーは最後の規則を使う。
 
-**保存先** は `~/Library/Application Support/SuzuriDev/history.sqlite`。学習を有効にすると確定した読みや表記、アプリ ID を記録する。差分は Zstd 圧縮、集計は平文で、暗号化はしない。個人辞書の指定は UTF-8 の SKK ファイルからの追加取り込み。参照元を変更しても以前の語は残る。学習だけを消す場合に限り `.build/release/suzuri reset-dev-history` を使う。元の辞書や macSKK のデータは変更しない。
+**保存先** は `~/Library/Application Support/SuzuriDev/history.sqlite`。学習を有効にすると確定した読みや表記、アプリ ID を記録する。補完用の集計には条件を満たした確定文が平文で残る。学習や補完をオフにしても既存の記録は消えない。差分は Zstd 圧縮、集計は平文で、暗号化はしない。個人辞書の指定は UTF-8 の SKK ファイルからの追加取り込み。参照元を変更しても以前の語は残る。学習だけを消す場合に限り `.build/release/suzuri reset-dev-history` を使う。元の辞書や macSKK のデータは変更しない。
