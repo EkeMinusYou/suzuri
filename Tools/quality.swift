@@ -6,14 +6,19 @@ import SuzuriHistory
   static func main() async throws {
     let pipeline = Pipeline(
       weights: URL(fileURLWithPath: ".build/model.gguf"),
-      terms: URL(fileURLWithPath: ".build/terms.sqlite"))
+      terms: URL(
+        fileURLWithPath: ProcessInfo.processInfo.environment["SUZURI_TERMS"]
+          ?? ".build/terms.sqlite"))
     let settings = Settings(rules: try Rules(""))
     let staged = CommandLine.arguments.contains("--staged")
     var previewTimes = [Double]()
     var previewHits = 0
     var ranks = [Int]()
     var times = [Double]()
-    for line in try String(contentsOfFile: "Tools/quality.tsv", encoding: .utf8).split(
+    for line in try String(
+      contentsOfFile: ProcessInfo.processInfo.environment["SUZURI_CASES"] ?? "Tools/quality.tsv",
+      encoding: .utf8
+    ).split(
       separator: "\n")
     {
       let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
@@ -40,13 +45,14 @@ import SuzuriHistory
       ranks.append(rank)
       print(line, rank, editor.candidates.prefix(4))
     }
+    guard !ranks.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
     if staged {
-      let warm = previewTimes.dropFirst().sorted()
+      let warm = previewTimes.dropFirst(previewTimes.count > 1 ? 1 : 0).sorted()
       print(
         "preview top 1", previewHits, "warm ms p50/p95", warm[warm.count / 2],
         warm[warm.count * 95 / 100])
     }
-    let warm = times.dropFirst().sorted()
+    let warm = times.dropFirst(times.count > 1 ? 1 : 0).sorted()
     print(
       "N", ranks.count, "top 1/3/9",
       [1, 3, 9].map { k in ranks.filter { (1...k).contains($0) }.count }, "menu",

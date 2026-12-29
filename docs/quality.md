@@ -12,7 +12,7 @@ b="$PWD/.build/ref/bin"
 clang++ -O2 -std=c++17 Tools/compare.cpp -I"$r/include" -I"$r/ggml/include" -L"$b" -Wl,-rpath,"$b" -lllama -o .build/compare
 curl -fsSL https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf/resolve/ef3e66e3665fe6a19598e6578e9b88a994b647fd/ggml-model-Q5_K_M.gguf -o .build/comparison.gguf
 echo '29c223d4c23327b80fd13ebb5ab2555057a46317997d5da391584ffbef0db673  .build/comparison.gguf' | shasum -a 256 -c -
-VECLIB_MAXIMUM_THREADS=1 nice -n 12 python3 Tools/compare.py .build/model.gguf .build/comparison.gguf
+VECLIB_MAXIMUM_THREADS=1 nice -n 12 xcrun swift Tools/compare.swift .build/model.gguf .build/comparison.gguf
 ```
 
 | 重み | 完全一致 | p50 | p95 |
@@ -34,3 +34,16 @@ VECLIB_MAXIMUM_THREADS=1 nice -n 12 python3 Tools/compare.py .build/model.gguf .
 | ライブ表示後の追加計算 | 42 | 49 | 49 | 49 | 32.1 ms | 44.1 ms |
 
 変更後の両経路で、各例の上位 4 件と期待表記の順位は一致した。「道を」に続く「空ける」は圏外から 2 位、「壁に絵を」に続く「掛ける」は 10 位から 3 位になった。「五十分後」は候補外のまま。候補数を増やすぶん即時要求は遅くなり、入力が止まったときに先読みすることで待ち時間の短縮を図る。実アプリでの遅延や消費電力は別途測定が必要。
+
+## 外部辞書の比較
+
+`Tools/quality.sh --staged` は既定で同梱用の索引を使う。外部辞書を有効にした後、同じ 50 件と追加の辞書用例を次のように比較できる。実際の履歴やアプリの本文は参照しない。
+
+```sh
+root="$HOME/Library/Application Support/Suzuri/Dictionaries"
+index=$(plutil -extract current.index raw "$root/active.json")
+SUZURI_TERMS="$root/$index.sqlite" Tools/quality.sh --staged
+SUZURI_CASES=Tools/dictionary-quality.tsv SUZURI_TERMS="$root/$index.sqlite" Tools/quality.sh --staged
+```
+
+同梱版と外部版で同じ 50 件を比較した結果、第一候補の一致はともに 42 件、上位 3 件の一致は 49 件から 50 件になった。「五十分後」は外部版で 2 位。追加の 4 件はこの集計に含めていない。特定の入力例に対する回帰テストなので、日常入力全体の精度は示さない。

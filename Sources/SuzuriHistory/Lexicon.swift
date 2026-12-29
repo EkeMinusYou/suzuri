@@ -5,6 +5,7 @@ import SuzuriCore
 final class Lexicon {
   private let db: OpaquePointer
   private let lookup: OpaquePointer
+  private var morphology: Morphology?
   init?(_ url: URL) {
     var handle: OpaquePointer?
     var statement: OpaquePointer?
@@ -16,9 +17,11 @@ final class Lexicon {
       return nil
     }
     db = handle
+    morphology = Morphology(handle)
     lookup = statement
   }
   deinit {
+    morphology = nil
     sqlite3_finalize(lookup)
     sqlite3_close(db)
   }
@@ -28,7 +31,10 @@ final class Lexicon {
       sqlite3_bind_text(lookup, 1, key, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
         == SQLITE_OK, sqlite3_step(lookup) == SQLITE_ROW, let text = sqlite3_column_text(lookup, 0)
     else { return [] }
-    return String(cString: text).split(separator: "/").map(String.init)
+    var seen = Set<String>()
+    return String(cString: text).split(separator: "/").map(String.init).filter {
+      seen.insert($0).inserted
+    }
   }
   func annotation(_ reading: String, word: String) -> String? {
     var handle: OpaquePointer?
@@ -53,11 +59,18 @@ final class Lexicon {
     else { return nil }
     return findNote(String(reading.dropLast()) + initial, String(word.dropLast()))
   }
-  func add(_ reading: String, to words: inout [String: [String]]) {
+  func add(_ reading: String, to words: inout [String: [String]]) -> [String: [Morphology.Token]] {
+    var entries = [String: [Morphology.Token]]()
+    if reading.count > 16 {
+      let extra =
+        find(reading) + (morphology?.lookup(reading).map(\.word) ?? [])
+        + (morphology?.titles(reading) ?? [])
+      if !extra.isEmpty { words[reading, default: []] += extra }
+    }
     let chars = Array(reading.suffix(256))
     var visited = Set<String>()
     for i in chars.indices {
-      if Task.isCancelled { return }
+      if Task.isCancelled { return [:] }
       var key = ""
       for c in chars[i...].prefix(16) {
         guard ("ぁ"..."ん").contains(c) || c == "ー" else { break }
@@ -68,11 +81,25 @@ final class Lexicon {
         if !stem.isEmpty, let initial = Okuri.initial[c] {
           candidates += find(stem + initial).prefix(12).map { $0 + String(c) }
         }
+        if let morphology {
+          let tokens = morphology.lookup(key)
+          if !tokens.isEmpty { entries[key] = tokens }
+          candidates += tokens.map(\.word)
+          candidates += morphology.titles(key)
+        }
         if !candidates.isEmpty {
           var seen = Set<String>()
           words[key] = ((words[key] ?? []) + candidates).filter { seen.insert($0).inserted }
         }
       }
     }
+    return entries
+  }
+  func proposals(_ reading: String, context: String, entries: [String: [Morphology.Token]])
+    -> [String]
+  {
+    guard let morphology else { return [] }
+    return morphology.suffixes(reading, context: context)
+      + morphology.paths(reading, entries: entries)
   }
 }

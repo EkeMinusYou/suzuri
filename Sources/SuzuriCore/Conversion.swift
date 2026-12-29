@@ -139,6 +139,7 @@ public struct Converter: Sendable {
 
   public func predict(
     _ job: Request, learned: [Variant] = [],
+    supplemental: (String, String) -> [String] = { _, _ in [] },
     score: ([String], String, String) -> [String: Float] = { _, _, _ in [:] },
     model: (String, String) -> String? = { _, _ in nil }
   ) -> Response {
@@ -146,7 +147,7 @@ public struct Converter: Sendable {
     if let okuri = job.okuri {
       let exact = (words[okuri.key] ?? []).map { $0 + okuri.suffix }
       let fallback = (words[job.reading] ?? []).filter { $0.hasSuffix(okuri.suffix) }
-      let dictionary = exact.isEmpty ? fallback : exact
+      let dictionary = exact + fallback
       var values = learned.compactMap { $0.restore(parts)?.surface }.filter {
         $0.hasSuffix(okuri.suffix) && (dictionary.isEmpty || dictionary.contains($0))
       }
@@ -207,6 +208,9 @@ public struct Converter: Sendable {
       }
       var proposals = [original]
       if let latinAlternative { proposals.append(pending.merged(latinAlternative)) }
+      for word in supplemental(reading, context) where word != original.surface {
+        proposals.append(align(word, to: pending) ?? pending.merged(word))
+      }
       for i in original.indices where original[i].text != original[i].reading {
         for word in (words[original[i].reading] ?? []).prefix(3) where word != original[i].text {
           var other = original

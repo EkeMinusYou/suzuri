@@ -72,10 +72,9 @@ public actor Pipeline {
     var converter = Converter()
     try? store?.refreshEpoch()
     let reading = job.reading
+    let entries = dictionaries.lexicon?.add(reading, to: &converter.words) ?? [:]
     if let okuri = job.okuri {
       converter.words[okuri.key] = dictionaries.lexicon?.find(okuri.key) ?? []
-    } else {
-      dictionaries.lexicon?.add(reading, to: &converter.words)
     }
     let scope = job.contextID
     let learned = (try? store?.variants(reading, app: job.app, contextID: scope)) ?? []
@@ -100,6 +99,9 @@ public actor Pipeline {
     var scored = false
     var result = converter.predict(
       job, learned: learned,
+      supplemental: { [lexicon = dictionaries.lexicon] kana, context in
+        lexicon?.proposals(kana, context: context, entries: entries) ?? []
+      },
       score: { [decoder] words, kana, context in
         guard !preview, !scored, !words.isEmpty, kana.count <= 16, let decoder, !Task.isCancelled
         else {
