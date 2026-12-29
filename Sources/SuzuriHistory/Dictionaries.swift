@@ -8,10 +8,6 @@ package struct DictionarySourceInfo: Identifiable, Sendable {
 }
 
 extension Store {
-  package static var macSKK: URL {
-    FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-      "Library/Containers/net.mtgto.inputmethod.macSKK/Data/Documents/Dictionaries/skk-jisyo.utf8")
-  }
   func setupDictionaries() throws {
     for sql in [
       "CREATE INDEX IF NOT EXISTS surfaces ON personal(word)",

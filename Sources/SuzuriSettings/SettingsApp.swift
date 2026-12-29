@@ -84,7 +84,6 @@ private struct PreferencesView: View {
         VStack(alignment: .leading, spacing: 12) {
           Text("個人辞書").font(.headline)
           HStack {
-            Button("macSKK から移行…") { choose(mac: true) }
             Button("読み込む…") { choose() }
             Button("書き出す…") { export() }
           }
@@ -176,12 +175,8 @@ private struct PreferencesView: View {
     rows.swapAt(i, i + offset)
     order(rows)
   }
-  func choose(mac: Bool = false, additional: Bool = false) {
+  func choose(additional: Bool = false) {
     let panel = NSOpenPanel()
-    if mac {
-      panel.directoryURL = Store.macSKK.deletingLastPathComponent()
-      panel.message = "macSKK の skk-jisyo.utf8 または書き出した SKK 辞書を選択してください。"
-    }
     guard panel.runModal() == .OK, let url = panel.url else { return }
     work { db in
       let n = try db.loadDictionary(url, additional: additional)
