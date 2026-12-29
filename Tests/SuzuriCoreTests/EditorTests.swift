@@ -261,3 +261,15 @@ func referenceAZIKReadings() throws {
     #expect(e.request?.reading == reading, "Input: \(keys)")
   }
 }
+
+@Test func disabledRomajiRemainLiteral() throws {
+  var e = Editor(rules: try Rules("# nn,ん\n# nu,ぬ\nq,ん\nnf,ぬ"))
+  e.feed("nn")
+  #expect(e.request?.reading == "nn")
+  _ = e.act(.cancel)
+  e.feed("nu")
+  #expect(e.request?.reading == "nu")
+  _ = e.act(.cancel)
+  e.feed("qnf")
+  #expect(e.request?.reading == "んぬ")
+}

@@ -73,10 +73,6 @@ public struct Rules: Sendable {
       let (value, n): (String, Int)
       if let rule = match(rest) {
         (value, n) = rule
-      } else if !stroke.literal && raw == "n" && rest.count > 1
-        && !"aiueoy".contains(rest.dropFirst().first!.char)
-      {
-        (value, n) = ("ん", 1)
       } else {
         (value, n) = (stroke.literal ? raw : symbols[raw] ?? raw, 1)
       }
