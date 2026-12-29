@@ -58,6 +58,8 @@ public struct Editor: Sendable {
   public var rules: Rules
   public var app: String
   public var autoCommit = true
+  public var live = true
+  private var script: Action?
   public var spacing = true
   public var dictionary = [String: [String]]()
   public private(set) var direct = false
@@ -85,13 +87,21 @@ public struct Editor: Sendable {
   public var selected: Int { menu?.index ?? 0 }
   public var pieces: [Piece] { menu?.preview ?? segments }
   public var marked: String { render(pieces).text }
+  public var utf16Selection: NSRange {
+    let layout = render(pieces)
+    let end = layout.positions[menu?.target.upperBound ?? cursor] ?? layout.text.count
+    let start = menu.flatMap { layout.positions[$0.target.lowerBound] } ?? end
+    let location = layout.text.prefix(start).utf16.count
+    return NSRange(
+      location: location, length: max(0, layout.text.prefix(end).utf16.count - location))
+  }
   public var caret: Int {
     let pos = menu?.target.upperBound ?? cursor
     let result = render(pieces)
     return result.positions[pos] ?? result.text.count
   }
   public var request: Request? {
-    guard active, !selecting, !abbrev, !direct else { return nil }
+    guard active, !selecting, !abbrev, !direct, script == nil else { return nil }
     return Request(
       rules: rules, session: session, generation: generation, pieces: parsed(),
       raw: strokes.map(\.char),
@@ -110,6 +120,7 @@ public struct Editor: Sendable {
     exceptions.formUnion(result.exceptions)
     if !result.dictionary.isEmpty { dictionary = result.dictionary }
     choices = valid
+    guard live else { return }
     if let first = valid.first { segments = first }
     suggestion = cursor == strokes.count ? result.completion : ""
   }
@@ -121,7 +132,23 @@ public struct Editor: Sendable {
       result.append(p)
       start = p.range.upperBound
     }
-    return result + rules.parse(strokes, start..<strokes.count)
+    result += rules.parse(strokes, start..<strokes.count)
+    guard let script else { return result }
+    return result.map { p in
+      guard !p.fixed else { return p }
+      var copy = p
+      if script == .wide {
+        let raw = String(strokes[p.range].map(\.char))
+        copy.text = raw.applyingTransform(.fullwidthToHalfwidth, reverse: true) ?? raw
+      } else {
+        copy.text = p.reading.applyingTransform(.hiraganaToKatakana, reverse: false) ?? p.reading
+        if script == .halfKana {
+          copy.text =
+            copy.text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? copy.text
+        }
+      }
+      return copy
+    }
   }
   private func render(_ p: [Piece]) -> Layout {
     Layout(p, spacing: spacing, exceptions: exceptions)
@@ -193,11 +220,18 @@ public struct Editor: Sendable {
     return events
   }
   public mutating func type(_ ch: Character) -> [Effect] {
-    if !abbrev && (ch == "/" || ch == " " || ch == "@" || ch == "L")
-      && !rules.completes(strokes[..<cursor], ch)
-    {
-      return act(ch == "/" ? .abbrev : ch == " " ? .space : ch == "@" ? .kana : .wide)
+    if !abbrev && !rules.completes(strokes[..<cursor], ch) {
+      switch ch {
+      case "/": return act(.abbrev)
+      case " ": return act(.space)
+      case "@": return act(.kana)
+      case "L": return act(.wide)
+      default: break
+      }
     }
+    return insert(ch)
+  }
+  mutating func insert(_ ch: Character) -> [Effect] {
     if direct { return [.pass] }
     if selecting { accept() }
     var effects = [Effect]()
@@ -227,7 +261,16 @@ public struct Editor: Sendable {
     if whole { result += choices }
     let range = parts.first!.range.lowerBound..<parts.last!.range.upperBound
     let kana = rules.parse(strokes, range)
-    if !strokes[range].contains(where: { $0.literal }) {
+    if strokes[range].contains(where: { $0.literal }) {
+      result.append(kana)
+      result.append(
+        kana.map { p in
+          guard !p.fixed else { return p }
+          var raw = p
+          raw.text = String(strokes[p.range].map(\.char))
+          return raw
+        })
+    } else {
       for word in dictionary[kana.reading] ?? [] { result.append(kana.merged(word)) }
       result.append(kana)
       result.append(
@@ -276,6 +319,7 @@ public struct Editor: Sendable {
     if action == .abbrev {
       if selecting { accept() }
       direct = false
+      script = nil
       abbrev = true
       invalidate()
       return []
@@ -286,12 +330,18 @@ public struct Editor: Sendable {
       return effects
     }
     if action == .japanese {
+      script = nil
       direct = false
       abbrev = false
       invalidate()
       return []
     }
     if direct { return [.pass] }
+    if !active && !abbrev && [.kana, .halfKana, .wide].contains(action) {
+      script = script == action ? nil : action
+      invalidate()
+      return []
+    }
     if action == .enter {
       let state: InputState =
         selecting ? .selectingCandidate : abbrev ? .abbreviation : .composing(markedText: marked)
@@ -319,7 +369,7 @@ public struct Editor: Sendable {
       return []
     }
     if action == .space && !abbrev && !selecting && rules.completes(strokes[..<cursor], " ") {
-      return type(" ")
+      return insert(" ")
     }
     if action == .explicitSpace || (action == .space && (abbrev || !active)) {
       if selecting { accept() }
@@ -331,7 +381,7 @@ public struct Editor: Sendable {
       edit(cursor..<cursor, [Stroke(char: " ", literal: true)])
       return []
     }
-    if action == .undo && !active, let (event, keys, old) = previous {
+    if action == .undo && !active && !abbrev, let (event, keys, old) = previous {
       strokes = keys
       segments = event.parts
       cursor = keys.count
@@ -342,7 +392,7 @@ public struct Editor: Sendable {
       invalidate()
       return [.undo(event.id, event.text)]
     }
-    if action == .reconvert && !active { return [.reconvert] }
+    if action == .reconvert && !active && !abbrev { return [.reconvert] }
     if action == .cancel {
       if let m = menu {
         segments = m.original

@@ -7,9 +7,9 @@ private struct Client: TextClient {
   let input: IMKTextInput
   var replacement = noRange
   func insert(_ text: String) { input.insertText(text, replacementRange: noRange) }
-  func mark(_ text: String, utf16Caret: Int) {
+  func mark(_ text: String, selection: NSRange) {
     input.setMarkedText(
-      text, selectionRange: NSRange(location: utf16Caret, length: 0), replacementRange: replacement)
+      text, selectionRange: selection, replacementRange: replacement)
   }
 }
 
@@ -90,11 +90,18 @@ final class Controller: IMKInputController, @unchecked Sendable {
       focused = true
     }
     editor.rules = settings.rules
+    editor.live = settings.live
     editor.autoCommit = settings.autoCommit
     editor.spacing = settings.spacing
   }
   private func save(_ events: [Effect]) {
-    guard !events.isEmpty else { return }
+    guard
+      events.contains(where: {
+        if case .commit = $0 { return true }
+        if case .undo = $0 { return true }
+        return false
+      })
+    else { return }
     let enabled = settings.learning
     let previous = pendingSave
     pendingSave = Task {
@@ -133,7 +140,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
     save(effects)
     let handled = editor.deliver(effects, to: &client)
     preview.show(editor, input, error: error)
-    if handled, settings.live, let request = editor.request {
+    if handled, let request = editor.request {
       let config = settings
       work = Task { [weak self] in
         do { try await Task.sleep(for: .milliseconds(24)) } catch { return }
@@ -153,6 +160,16 @@ final class Controller: IMKInputController, @unchecked Sendable {
     return MainActor.assumeIsolated {
       guard let input = source as? IMKTextInput, let event = keyEvent, event.type == .keyDown else {
         return false
+      }
+      if editor.active {
+        let marked = input.markedRange()
+        let selection = input.selectedRange()
+        if marked.location != NSNotFound, selection.location != NSNotFound,
+          selection.location < marked.location || selection.location > NSMaxRange(marked)
+        {
+          let events = editor.commit()
+          _ = update(input, events)
+        }
       }
       if !editor.active && !editor.abbrev { refresh(input) }
       let flags = event.modifierFlags

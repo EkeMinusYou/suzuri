@@ -1,3 +1,4 @@
+import Foundation
 import SuzuriCore
 import Testing
 
@@ -87,7 +88,9 @@ extension Editor {
 
 private struct Fake: TextClient {
   var calls = [String]()
-  mutating func mark(_ text: String, utf16Caret: Int) { calls.append("mark \(text) \(utf16Caret)") }
+  mutating func mark(_ text: String, selection: NSRange) {
+    calls.append("mark \(text) \(selection.location)")
+  }
   mutating func insert(_ text: String) { calls.append("insert " + text) }
 }
 @Test func delivery() throws {
@@ -103,4 +106,25 @@ private struct Fake: TextClient {
   let commit = e.act(.enter)
   if !e.deliver(commit, to: &client) { client.calls.append("enter") }
   #expect(client.calls == ["mark 👩‍💻 5", "mark 👩‍💻 5", "insert 👩‍💻", "enter"])
+}
+
+@Test func modesAndManualOnly() throws {
+  var e = try editor()
+  _ = e.act(.kana)
+  e.feed("kyp")
+  #expect(e.marked == "キョウ")
+  _ = e.act(.direct)
+  #expect(e.direct)
+  _ = e.act(.abbrev)
+  e.feed(":/!?::")
+  #expect(e.marked == ":/!?::")
+  _ = e.act(.enter)
+  _ = e.act(.enter)
+  e.live = false
+  e.feed("kyp")
+  let job = try #require(e.request)
+  e.receive(Converter().predict(job), for: job)
+  #expect(e.marked == "きょう")
+  _ = e.act(.space)
+  #expect(e.candidates.contains("今日"))
 }

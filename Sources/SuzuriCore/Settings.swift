@@ -16,7 +16,7 @@ public struct Settings: Sendable {
     "kana": .japanese, "eisu": .direct,
     "shift-f8": .japanese, "shift-f10": .direct, "ctrl-/": .reconvert, "ctrl-shift-r": .undo,
     "selecting.x": .previous, "selecting.shift-x": .previous,
-    "/": .abbrev, "shift-2": .kana, "shift-l": .wide,
+    "/": .abbrev, "shift-2": .kana, "@": .kana, "shift-l": .wide,
   ]
   public init(rules: Rules) { self.rules = rules }
   public init(folder: URL, app: String) throws {
@@ -97,17 +97,17 @@ extension Editor {
       ? "direct" : selecting ? "selecting" : abbrev ? "abbrev" : active ? "composing" : "idle"
     if let action = settings.bindings[state + "." + name] { return act(action) }
     if let ch = character, ch != " ", abbrev || rules.completes(strokes[..<cursor], ch) {
-      return type(ch)
+      return insert(ch)
     }
     if let action = settings.bindings[name] { return act(action) }
-    if let ch = character { return type(ch) }
+    if let ch = character { return insert(ch) }
     return [.pass]
   }
 }
 
 public protocol TextClient {
   mutating func insert(_ text: String)
-  mutating func mark(_ text: String, utf16Caret: Int)
+  mutating func mark(_ text: String, selection: NSRange)
 }
 extension Editor {
   @discardableResult public func deliver<C: TextClient>(_ effects: [Effect], to client: inout C)
@@ -117,11 +117,11 @@ extension Editor {
       switch effect {
       case .commit(let event): client.insert(event.text)
       case .pass: return false
-      case .clear: client.mark("", utf16Caret: 0)
+      case .clear: client.mark("", selection: NSRange(location: 0, length: 0))
       default: break
       }
     }
-    if active { client.mark(marked, utf16Caret: marked.prefix(caret).utf16.count) }
+    if active { client.mark(marked, selection: utf16Selection) }
     return true
   }
 }
