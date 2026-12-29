@@ -2,7 +2,19 @@ import SuzuriCore
 import SuzuriHistory
 import SwiftUI
 
-@main struct SettingsApp: App {
+@main enum EntryPoint {
+  @MainActor static func main() throws {
+    if CommandLine.arguments.dropFirst().first == "--self-check" {
+      let config = try JSONDecoder().decode(
+        LocalOptions.self, from: JSONEncoder().encode(LocalOptions()))
+      guard !config.syncDictionary && !config.syncSettings else { exit(1) }
+      print("Settings package check passed")
+      return
+    }
+    SettingsApp.main()
+  }
+}
+private struct SettingsApp: App {
   var body: some Scene {
     Window("Suzuri 設定", id: "preferences") { PreferencesView() }
       .windowResizability(.contentSize)
@@ -10,6 +22,7 @@ import SwiftUI
 }
 
 private struct PreferencesView: View {
+  @State private var formatDraft: String?
   @State private var options = LocalOptions()
   @State private var original = Preferences()
   @State private var status = ""
@@ -43,10 +56,13 @@ private struct PreferencesView: View {
             "日付の書式",
             text: Binding(
               get: {
-                (options.preferences.formats ?? Settings(rules: try! Rules("")).dateFormats).joined(
-                  separator: " | ")
+                formatDraft
+                  ?? (options.preferences.formats ?? Settings(rules: try! Rules("")).dateFormats)
+                  .joined(
+                    separator: " | ")
               },
               set: {
+                formatDraft = $0
                 options.preferences.formats = $0.components(separatedBy: "|").map {
                   $0.trimmingCharacters(in: .whitespaces)
                 }.filter { !$0.isEmpty }
@@ -58,7 +74,10 @@ private struct PreferencesView: View {
                 FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
                   ".config/suzuri"))
             }
-            Button("指定をリセット") { options.preferences = Preferences() }
+            Button("指定をリセット") {
+              options.preferences = Preferences()
+              formatDraft = nil
+            }
           }
           Text("ここで指定した項目が優先されます。設定ファイルは変更しません。").foregroundStyle(.secondary)
         }.padding(20).tabItem { Label("入力", systemImage: "keyboard") }
@@ -120,6 +139,7 @@ private struct PreferencesView: View {
       do {
         options = try LocalOptions.load()
         original = options.preferences
+        formatDraft = nil
         loaded = true
         try FileManager.default.createDirectory(
           at: Pipeline.historyDatabase.deletingLastPathComponent(),
@@ -186,6 +206,7 @@ private struct PreferencesView: View {
       }
       try options.save()
       original = options.preferences
+      formatDraft = nil
       status = "保存しました"
       if options.syncSettings || options.syncDictionary {
         busy = true
@@ -195,6 +216,7 @@ private struct PreferencesView: View {
             try await Task.detached(priority: .utility) { try DriveSync.run() }.value
             options = try LocalOptions.load()
             original = options.preferences
+            formatDraft = nil
             status = "iCloud Drive のファイルに反映しました"
           } catch { status = "保存しました。同期は未完了です。" + error.localizedDescription }
         }

@@ -30,6 +30,7 @@ for setting in kana-rule.conf config.toml keybindings.toml; do
     exit 1
   fi
 done
+"$settings" --self-check
 terms="$app/Contents/Resources/terms.sqlite"
 if [ -f "$terms" ]; then
   test "$(sqlite3 -readonly "$terms" 'PRAGMA quick_check')" = ok
