@@ -11,7 +11,6 @@ public actor Pipeline {
   private let database: URL?
   private let weights: URL?
   private var loaded = false
-  private let completion = Completion()
   private var imported = ""
   public init(weights: URL?, database: URL? = nil, terms: URL? = nil) {
     self.terms = terms
@@ -29,13 +28,13 @@ public actor Pipeline {
       attributes: [.posixPermissions: 0o700])
     store = try? Store(url: database)
   }
-  public func save(_ events: [Effect], enabled: Bool, completion: Bool = true) {
+  public func save(_ events: [Effect], enabled: Bool) {
     clauses = ClauseCache()
     for event in events {
       switch event {
       case .commit(let entry) where enabled:
         open()
-        try? store?.record(entry, completion: completion)
+        try? store?.record(entry)
       case .undo(let id, _):
         open()
         try? store?.undo(id)
@@ -98,7 +97,7 @@ public actor Pipeline {
     guard !Task.isCancelled else { return Response([]) }
     clauses.begin(job.session)
     var scored = false
-    var result = converter.predict(
+    return converter.predict(
       job, learned: learned,
       score: { [decoder] words, kana, context in
         guard !scored, words.count > 1, kana.count <= 16, let decoder, !Task.isCancelled else {
@@ -112,11 +111,5 @@ public actor Pipeline {
       model: { [decoder] kana, context in
         clauses.resolve(kana, context: context) { try? decoder?.convert(kana, context: context) }
       })
-    if settings.completion, !Task.isCancelled, let first = result.choices.first {
-      let text = first.surface
-      let personal = settings.learning ? try? store?.continuation(after: text, app: job.app) : nil
-      result.completion = personal ?? completion.predict(text)
-    }
-    return result
   }
 }

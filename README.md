@@ -54,7 +54,6 @@ Tools/check-app.sh
 
 - 重みは Miwa-Keita の [zenz-v3.5-xsmall-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf)（CC BY-SA 4.0、無変更）。参照用 llama.cpp は組み込まない。
 - [SKK-JISYO.L](https://github.com/skk-dev/dict/blob/0a164e6b990c5eb5b59eb7d8789f08865dc2f644/SKK-JISYO.L)（SKK Development Team ほか、GPL-2.0-or-later）の読みと表記を検索用 SQLite に変換する。元ファイル、ライセンスと変換スクリプトを Suzuri.app に同梱する。送り仮名の対応は限定的。
-- 文章補完は定型文の文字 n-gram とアプリ別の確定履歴を使う。学習と補完が有効な場合、同じアプリで繰り返し確定した日本語の続きも最大 20 文字まで提案する。Tab で採用する。
 
 ## 確定と候補の選択
 
@@ -93,7 +92,6 @@ live = true
 autoCommit = true
 spacing = true
 learning = true
-completion = true
 direct = false
 # dictionary = "/absolute/path/to/exported-utf8-skk-dictionary"
 
@@ -118,4 +116,4 @@ spacing = false
 
 共通キーのほか idle / composing / selecting / abbrev / direct を指定できる。[既定値](Sources/SuzuriCore/Settings.swift)も参照。キーに "none" を割り当てると、その状態での既定の割り当てを解除できる。Ctrl+J は常に通過する。かな規則は同じ位置から最長一致で選び、同一キーの定義は最後のものを使う。
 
-**保存先** は `~/Library/Application Support/Suzuri/history.sqlite`。学習を有効にすると確定した読みや表記、アプリ ID を記録する。補完用の集計には条件を満たした確定文が平文で残る。学習や補完をオフにしても既存の記録は消えない。差分は Zstd 圧縮、集計は平文で、暗号化はしない。個人辞書の指定は UTF-8 の SKK ファイルからの追加取り込み。参照元を変更しても以前の語は残る。学習だけを消す場合に限り `.build/release/suzuri reset-history` を使う。元の辞書や macSKK のデータは変更しない。
+**保存先** は `~/Library/Application Support/Suzuri/history.sqlite`。学習を有効にすると確定した読みや表記、アプリ ID を記録する。学習をオフにしても既存の記録は消えない。旧版が保存した文章補完用の集計は参照せず、学習履歴のリセット時に削除する。差分は Zstd 圧縮、集計は平文で、暗号化はしない。個人辞書の指定は UTF-8 の SKK ファイルからの追加取り込み。参照元を変更しても以前の語は残る。学習だけを消す場合に限り `.build/release/suzuri reset-history` を使う。元の辞書や macSKK のデータは変更しない。

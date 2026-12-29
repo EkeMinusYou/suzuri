@@ -114,7 +114,7 @@ func spacing(_ pair: (String, String)) throws {
   #expect(throws: ConfigurationError.self) { try Settings(folder: dir, app: "my.app") }
 }
 
-@Test func completionIsolation() async throws {
+@Test func tabPassesThroughDuringConversion() async throws {
   let rules = try Rules("")
   var e = Editor(rules: rules)
   let pipeline = Pipeline(weights: nil)
@@ -122,12 +122,11 @@ func spacing(_ pair: (String, String)) throws {
   let job = try #require(e.request)
   let response = await pipeline.predict(job, settings: Settings(rules: rules))
   e.receive(response, for: job)
-  #expect(e.suggestion == "なっております。")
-  var accepted = e
-  _ = accepted.act(.tab)
-  #expect(accepted.marked == "お世話になっております。")
-  _ = accepted.act(.backspace)
-  #expect(accepted.marked == "お世話になっております")
+  guard case .pass = e.key("tab", character: nil, settings: Settings(rules: rules)).first else {
+    Issue.record("Tab was consumed")
+    return
+  }
+  #expect(e.marked == "お世話に")
   guard case .commit(let event) = e.act(.enter).first else {
     Issue.record("commit")
     return

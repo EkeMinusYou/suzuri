@@ -3,7 +3,7 @@ import Foundation
 
 public enum Action: String, Sendable, CaseIterable {
   case enter, space, explicitSpace, abbrev, backspace, delete, left, right, home, end, next,
-    previous, cancel, japanese, direct, shorten, extend, tab, kana, halfKana, wide, undo, reconvert
+    previous, cancel, japanese, direct, shorten, extend, kana, halfKana, wide, undo, reconvert
 }
 
 // Use the same suffix for lookup and recording without persisting surrounding text.
@@ -29,10 +29,8 @@ public struct Response: Sendable {
   public var exceptions = Set<Int>()
   public var dictionary = [String: [String]]()
   public var choices: [[Piece]]
-  public var completion: String
-  public init(_ choices: [[Piece]], completion: String = "") {
+  public init(_ choices: [[Piece]]) {
     self.choices = choices
-    self.completion = completion
   }
 }
 
@@ -86,7 +84,6 @@ public struct Editor: Sendable {
   private var beforeAbbrev: (strokes: [Stroke], direct: Bool, script: Action?)?
   public var abbrev: Bool { beforeAbbrev != nil }
   public private(set) var cursor = 0
-  public private(set) var suggestion = ""
   public private(set) var context = ""
   private var strokes = [Stroke]()
   private var locked = [Piece]()
@@ -220,7 +217,6 @@ public struct Editor: Sendable {
     choices = valid
     guard live && !readingOnly else { return }
     if let first = valid.first { segments = first }
-    suggestion = cursor == strokes.count ? result.completion : ""
   }
   private func splitOkuri(_ parts: [Piece]) -> Okuri? {
     guard let start = okuriStart else { return nil }
@@ -267,7 +263,6 @@ public struct Editor: Sendable {
   }
   private mutating func invalidate() {
     generation += 1
-    suggestion = ""
   }
   private mutating func edit(_ range: Range<Int>, _ replacement: [Stroke]) {
     readingOnly = false
@@ -616,16 +611,6 @@ public struct Editor: Sendable {
         beforeAbbrev = nil
         invalidate()
       }
-      return []
-    }
-    if action == .tab {
-      guard !suggestion.isEmpty else { return [.pass] }
-      locked = segments.map {
-        var p = $0
-        p.fixed = true
-        return p
-      }
-      edit(cursor..<cursor, suggestion.map { Stroke(char: $0, literal: true) })
       return []
     }
     if action == .space && !abbrev && !selecting && completesRule(" ") {

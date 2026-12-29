@@ -2,8 +2,7 @@ import Foundation
 
 public struct Settings: Sendable {
   public var rules: Rules
-  public var live = true, autoCommit = true, spacing = true, learning = true, direct = false,
-    completion = true
+  public var live = true, autoCommit = true, spacing = true, learning = true, direct = false
   public var dictionary = ""
   public var conversionKey: Character = ":"
   fileprivate var disabled = Set<String>()
@@ -14,7 +13,7 @@ public struct Settings: Sendable {
     "ctrl-a": .home, "ctrl-e": .end,
     "left": .left, "right": .right, "ctrl-b": .left, "ctrl-f": .right, "ctrl-p": .previous,
     "ctrl-n": .next, "up": .previous, "down": .next,
-    "shift-left": .shorten, "shift-right": .extend, "tab": .tab, "ctrl-q": .halfKana,
+    "shift-left": .shorten, "shift-right": .extend, "ctrl-q": .halfKana,
     "kana": .japanese, "eisu": .direct,
     "shift-f8": .japanese, "shift-f10": .direct, "ctrl-/": .reconvert, "ctrl-shift-r": .undo,
     "selecting.x": .previous, "selecting.shift-x": .previous,
@@ -91,7 +90,7 @@ public struct Settings: Sendable {
           dictionary = str
         } else {
           guard let flag = Bool(value),
-            ["live", "autoCommit", "spacing", "learning", "direct", "completion"].contains(name)
+            ["live", "autoCommit", "spacing", "learning", "direct"].contains(name)
           else { throw error }
           if !section.isEmpty && section != "app.\"" + app + "\"" { continue }
           switch name {
@@ -99,8 +98,7 @@ public struct Settings: Sendable {
           case "autoCommit": autoCommit = flag
           case "spacing": spacing = flag
           case "learning": learning = flag
-          case "direct": direct = flag
-          default: completion = flag
+          default: direct = flag
           }
         }
       }

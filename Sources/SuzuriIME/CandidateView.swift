@@ -1,6 +1,6 @@
 import AppKit
 
-/// One nonactivating panel for candidate pages, suggestions and errors.
+/// One nonactivating panel for candidate pages, mode indicators and errors.
 @MainActor
 final class CandidateView: NSView {
   private var list = false

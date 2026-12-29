@@ -46,7 +46,7 @@ func evaluate() async throws -> Bool {
     ("子供の", "せいちょう", "成長"),
     ("景気の", "かいふく", "回復"),
   ]
-  var config = Settings(rules: rules)
+  let config = Settings(rules: rules)
   for (keys, expected) in [("cp", "ちょう"), ("cd", "ちぇん")] {
     var editor = Editor(rules: rules)
     let text = keys.flatMap { editor.type($0) }.compactMap { effect -> String? in
@@ -82,8 +82,7 @@ func evaluate() async throws -> Bool {
     if top < minimum || within != cases.count { passed = false }
     print("top-1", top, "in menu", within, "of", cases.count)
   }
-  for enabled in [false, true] {
-    config.completion = enabled
+  do {
     var times = [Double]()
     for iteration in 0..<6 {
       var editor = Editor(rules: rules)
@@ -101,7 +100,7 @@ func evaluate() async throws -> Bool {
     }
     times.sort()
     print(
-      "completion", enabled, "p50/p95 ms", times[times.count / 2],
+      "conversion p50/p95 ms", times[times.count / 2],
       times[Int(ceil(Double(times.count) * 0.95)) - 1])
   }
 

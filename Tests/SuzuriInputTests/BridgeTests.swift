@@ -214,11 +214,11 @@ private struct Harness {
   let job = try #require(h.editor.request)
   #expect(job.reading == "きょうは" && !job.pieces.contains(where: { $0.fixed }))
   let next = PendingUpdate(request: job, owner: DraftOwner(h.doc))
-  let same = Response([job.pieces.merged("今日は")], completion: "晴れ")
+  let same = Response([job.pieces.merged("今日は")])
   let delivery = next.prepare(same, editor: &h.editor, to: h.doc)
   _ = delivery?.send(h.editor)
   #expect(h.doc.calls == ["mark", "mark"])
-  #expect(h.editor.suggestion == "晴れ")
+  #expect(h.doc.body.string == "▽今日は")
   h.key("", code: 123)
   #expect(h.doc.calls.count == 3 && h.doc.selection.location < 4)
 }

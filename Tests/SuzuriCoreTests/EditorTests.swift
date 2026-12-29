@@ -49,7 +49,7 @@ extension Editor {
   var e = try editor()
   e.feed("kyp")
   let job = try #require(e.request)
-  let response = Response([job.pieces.merged("今日")], completion: "は")
+  let response = Response([job.pieces.merged("今日")])
   e.feed("ha")
   e.receive(response, for: job)
   #expect(e.marked == "きょうは")
@@ -59,7 +59,7 @@ extension Editor {
   #expect(e.marked == "今日")
   _ = e.act(.space)
   e.receive(Response([job.pieces.merged("京")]), for: current)
-  #expect(e.marked == "今日" && e.suggestion.isEmpty)
+  #expect(e.marked == "今日")
   _ = e.act(.explicitSpace)
   #expect(e.marked == "今日 ")
   e.feed("ha")
@@ -154,7 +154,7 @@ private struct Fake: TextClient {
   let chars = Array("akypzh/ ?;!@L:」🙂")
   let actions: [Action] = [
     .backspace, .delete, .space, .explicitSpace, .left, .right, .next, .previous, .cancel, .enter,
-    .undo, .shorten, .extend, .home, .end, .kana, .halfKana, .wide, .abbrev, .tab,
+    .undo, .shorten, .extend, .home, .end, .kana, .halfKana, .wide, .abbrev,
   ]
   var seed: UInt64 = 17
   func pick(_ count: Int) -> Int {

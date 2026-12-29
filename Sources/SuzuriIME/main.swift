@@ -61,7 +61,7 @@ private final class Preview {
     window.contentView = panel
   }
   func show(_ editor: Editor, _ input: IMKTextInput, error: String? = nil) {
-    let message = error ?? (editor.abbrev ? "ABC" : editor.suggestion)
+    let message = error ?? (editor.abbrev ? "ABC" : "")
     guard editor.selecting || !message.isEmpty else {
       hide()
       return
@@ -125,11 +125,10 @@ final class Controller: IMKInputController, @unchecked Sendable {
       })
     else { return }
     let enabled = settings.learning
-    let completion = settings.completion
     let previous = pendingSave
     pendingSave = Task {
       await previous?.value
-      await pipeline.save(events, enabled: enabled, completion: completion)
+      await pipeline.save(events, enabled: enabled)
     }
   }
   private func update(_ input: IMKTextInput, _ effects: [Effect], prior: Editor? = nil) -> Bool {

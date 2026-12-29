@@ -42,51 +42,6 @@ private func phrase(_ prior: String, _ word: String, app: String = "test") throw
   #expect(try Data(contentsOf: url).range(of: Data("食事に使う".utf8)) == nil)
 }
 
-@Test func personalContinuationLifecycle() async throws {
-  let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  defer { try? FileManager.default.removeItem(at: url) }
-  let db = try Store(url: url)
-  let pipeline = Pipeline(weights: nil, database: url)
-  func record(_ text: String, completion: Bool = true) throws -> UUID {
-    var e = try phrase("", text)
-    guard case .commit(let event) = e.commit().first else { throw Failure.database }
-    try db.record(event, completion: completion)
-    return event.id
-  }
-  let common = "資料をご確認ください。"
-  let prefix = "資料をご"
-  func suggestion(app: String = "test", learning: Bool = true, completion: Bool = true) async throws
-    -> String
-  {
-    var e = try phrase("", prefix, app: app)
-    var config = Settings(rules: e.rules)
-    config.learning = learning
-    config.completion = completion
-    let request = try #require(e.request)
-    e.receive(await pipeline.predict(request, settings: config), for: request)
-    return e.suggestion
-  }
-  _ = try record(common, completion: false)
-  _ = try record(common)
-  #expect(try await suggestion().isEmpty)
-  let id = try record(common)
-  #expect(try await suggestion() == "確認ください。")
-  #expect(try await suggestion(app: "another").isEmpty)
-  #expect(try await suggestion(learning: false).isEmpty)
-  #expect(try await suggestion(completion: false).isEmpty)
-  let reopened = try Store(url: url)
-  #expect(try reopened.continuation(after: prefix, app: "test") == "確認ください。")
-  try db.undo(id)
-  #expect(try await suggestion().isEmpty)
-  _ = try record(common)
-  for _ in 0..<2 { _ = try record("資料をご用意しました。") }
-  #expect(try await suggestion().isEmpty)
-  for _ in 0..<2 { _ = try record("会議室は１２３号室です") }
-  #expect(try db.continuation(after: "会議室は", app: "test") == nil)
-  try db.reset()
-  #expect(try reopened.continuation(after: prefix, app: "test") == nil)
-}
-
 @Test func modelCacheKeysIncludeContextAndSession() {
   var cache = ClauseCache()
   let session = UUID()
