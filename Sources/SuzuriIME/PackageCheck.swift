@@ -25,7 +25,13 @@ enum PackageCheck: Error {
     guard case .commit(let event) = editor.commit().first else { throw PackageCheck.history }
     try store.record(event)
     let reading = event.parts.reading
+    guard try store.variants(reading, app: event.app).isEmpty else { throw PackageCheck.history }
+    for c in ":動作確認" { _ = editor.type(c) }
+    guard case .commit(let repeated) = editor.commit().first else { throw PackageCheck.history }
+    try store.record(repeated)
     guard try !store.variants(reading, app: event.app).isEmpty else { throw PackageCheck.history }
+    try store.undo(repeated.id)
+    guard try store.variants(reading, app: event.app).isEmpty else { throw PackageCheck.history }
     try store.undo(event.id)
     guard try store.variants(reading, app: event.app).isEmpty else { throw PackageCheck.history }
   }

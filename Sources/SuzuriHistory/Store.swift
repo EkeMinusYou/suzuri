@@ -75,6 +75,13 @@ public final class Store {
       CREATE TABLE IF NOT EXISTS personal_notes(
         reading TEXT, word TEXT, note TEXT NOT NULL, PRIMARY KEY(reading,word)) WITHOUT ROWID
       """)
+    try run(
+      """
+      CREATE TABLE IF NOT EXISTS selections(
+        sequence INTEGER PRIMARY KEY, event TEXT NOT NULL, reading TEXT NOT NULL,
+        app TEXT NOT NULL, variant TEXT NOT NULL)
+      """)
+    try run("CREATE INDEX IF NOT EXISTS selection_key ON selections(reading,app,variant)")
     try run("CREATE TABLE IF NOT EXISTS epoch(value TEXT)")
     try run("INSERT INTO epoch SELECT '0' WHERE NOT EXISTS(SELECT 1 FROM epoch)")
     generation = try epoch()
@@ -143,6 +150,7 @@ public final class Store {
       for i in 1..<event.parts.count { groups.append(Array(event.parts[i - 1...i])) }
     }
     var keys = [[String]]()
+    var seen = Set<[String]>()
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     for parts in groups where !parts.reading.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -152,7 +160,7 @@ public final class Store {
         scoreKey(parts.reading, contextID: event.contextID),
         String(decoding: try encoder.encode(variant), as: UTF8.self),
       ]
-      keys.append(key)
+      if seen.insert(key).inserted { keys.append(key) }
     }
     let delta = Delta(app: event.app, keys: keys, amount: event.manual ? 5 : 1)
     let block = try Block.pack(JSONEncoder().encode(delta))
@@ -160,6 +168,15 @@ public final class Store {
       guard try generation == epoch() else { return }
       try run("INSERT INTO events VALUES(?,?)", [event.id.uuidString], blob: block)
       try apply(delta, 1)
+      if event.manual {
+        for key in keys {
+          try run(
+            "INSERT INTO selections(event,reading,app,variant) VALUES(?,?,?,?)",
+            [event.id.uuidString, key[0], event.app, key[1]])
+        }
+        try run(
+          "DELETE FROM selections WHERE sequence <= (SELECT MAX(sequence)-256 FROM selections)")
+      }
     }
   }
   public func undo(_ id: UUID) throws {
@@ -175,6 +192,7 @@ public final class Store {
       }
       if let delta {
         try apply(delta, -1)
+        try run("DELETE FROM selections WHERE event=?", [id.uuidString])
         try run("DELETE FROM scores WHERE score<=0")
         try run("DELETE FROM events WHERE id=?", [id.uuidString])
       }
@@ -185,6 +203,7 @@ public final class Store {
     try transaction {
       try run("DELETE FROM scores")
       try run("DELETE FROM events")
+      try run("DELETE FROM selections")
       try run("DROP TABLE IF EXISTS continuations")
       try run("UPDATE epoch SET value=?", [next])
     }
@@ -223,6 +242,24 @@ public final class Store {
     generation = try epoch()
   }
 
+  // Require repeat evidence before applying app affinity. A single manual
+  // selection already has weight five. Recency breaks frequency ties.
+  private func ranked(
+    _ keys: [String], app: String, limit: Int,
+    row: (OpaquePointer) throws -> Void
+  ) throws {
+    let list = Array(repeating: "?", count: keys.count).joined(separator: ",")
+    try run(
+      """
+      SELECT s.reading,s.variant,SUM(s.score*CASE WHEN s.app=? THEN 4 ELSE 1 END) AS total,
+        MAX((SELECT MAX(sequence) FROM selections r WHERE r.reading=s.reading
+          AND r.app=s.app AND r.variant=s.variant)) AS recent
+      FROM scores s WHERE s.reading IN (\(list))
+      GROUP BY s.reading,s.variant HAVING SUM(s.score)>=2
+      ORDER BY total DESC,recent DESC,s.variant LIMIT \(limit)
+      """, [app] + keys, row: row)
+  }
+
   func matches(_ keys: Set<String>, app: String, contextID: String = "") throws -> [String:
     [String]]
   {
@@ -236,11 +273,7 @@ public final class Store {
       return key
     }
     let list = Array(repeating: "?", count: values.count).joined(separator: ",")
-    try run(
-      "SELECT reading,variant,SUM(score*CASE WHEN app=? THEN 4 ELSE 1 END) AS total FROM scores WHERE reading IN ("
-        + list + ") GROUP BY reading,variant HAVING total>=2 ORDER BY total DESC,variant LIMIT 256",
-      [app] + lookup
-    ) { s in
+    try ranked(lookup, app: app, limit: 256) { s in
       guard let k = sqlite3_column_text(s, 0), let p = sqlite3_column_text(s, 1),
         let v = try? JSONDecoder().decode(Variant.self, from: Data(String(cString: p).utf8))
       else { return }
@@ -260,11 +293,8 @@ public final class Store {
 
   public func variants(_ reading: String, app: String, contextID: String = "") throws -> [Variant] {
     var result = [Variant]()
-    try run(
-      "SELECT variant FROM scores WHERE reading=? GROUP BY variant ORDER BY SUM(score*CASE WHEN app=? THEN 4 ELSE 1 END) DESC, variant LIMIT 12",
-      [scoreKey(reading, contextID: contextID), app]
-    ) { s in
-      if let p = sqlite3_column_text(s, 0),
+    try ranked([scoreKey(reading, contextID: contextID)], app: app, limit: 12) { s in
+      if let p = sqlite3_column_text(s, 1),
         let v = try? JSONDecoder().decode(Variant.self, from: Data(String(cString: p).utf8))
       {
         result.append(v)

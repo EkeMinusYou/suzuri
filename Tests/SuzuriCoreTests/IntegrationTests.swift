@@ -76,6 +76,7 @@ func spacing(_ pair: (String, String)) throws {
   e.feed("kyp")
   let job = try #require(e.request)
   e.receive(Converter().predict(job), for: job)
+  _ = e.act(.space)
   guard case .commit(let event) = e.commit().first else {
     Issue.record("commit")
     return

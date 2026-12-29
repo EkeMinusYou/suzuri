@@ -59,3 +59,34 @@ private func phrase(_ prior: String, _ word: String, app: String = "test") throw
   let retried = cache.resolve("はし", context: "川の") { "はし" }
   #expect(missing == nil && retried == "はし")
 }
+
+@Test func repeatedUseAndRecentManualChoicesSurviveUndo() throws {
+  let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: url) }
+  let db = try Store(url: url)
+  func record(_ word: String, manual: Bool) throws -> UUID {
+    var e = try phrase("", "はし")
+    let job = try #require(e.request)
+    e.receive(Response([job.pieces.merged(word)]), for: job)
+    if manual { _ = e.act(.space) }
+    guard case .commit(let event) = e.commit().first else { throw Failure.corrupt }
+    try db.record(event)
+    return event.id
+  }
+  _ = try record("橋", manual: false)
+  #expect(try db.variants("はし", app: "test").isEmpty)
+  #expect(try db.matches(["はし"], app: "test").isEmpty)
+  let repeated = try record("橋", manual: false)
+  #expect(try db.variants("はし", app: "test").first?.words == ["橋"])
+  _ = try record("箸", manual: true)
+  #expect(try db.variants("はし", app: "test").first?.words == ["箸"])
+  try db.undo(repeated)
+  let recent = try record("端", manual: true)
+  let reopened = try Store(url: url)
+  #expect(try reopened.variants("はし", app: "test").first?.words == ["端"])
+  #expect(try reopened.matches(["はし"], app: "test")["はし"]?.first == "端")
+  try reopened.undo(recent)
+  #expect(try reopened.variants("はし", app: "test").first?.words == ["箸"])
+  try reopened.reset()
+  #expect(try db.variants("はし", app: "test").isEmpty)
+}
