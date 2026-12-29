@@ -310,3 +310,28 @@ func explicitConversionDependsOnReading() async throws {
   #expect(loan.contains("くρむ"))
   #expect(try await choices("ro-").contains("ρ"))
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SUZURI_TERMS"] != nil))
+func kanaTailsSurviveDictionaryFallbackAndEarlySpace() async throws {
+  let env = ProcessInfo.processInfo.environment
+  let terms = URL(fileURLWithPath: try #require(env["SUZURI_TERMS"]))
+  let rules = try Rules(
+    "ji,じ\n;,っ\nsp,そう\nsi,し\nna,な\nku,く\nte,て\nml,もん\ndq,だい\nga,が\na,あ\nru,る\nkr,から")
+  let config = Settings(rules: rules)
+  for weights in [nil, env["SUZURI_MODEL"].map { URL(fileURLWithPath: $0) }] {
+    let pipeline = Pipeline(weights: weights, terms: terms)
+    for (keys, expected) in [
+      ("ji;spsinakute", "実装しなくて"), ("mldqgaarukr", "問題があるから"),
+      ("じっそうしなくて", "実装しなくて"), ("もんだいがあるから、", "問題があるから、"),
+    ] {
+      var editor = Editor(rules: rules)
+      editor.feed(":" + keys)
+      let job = try #require(editor.request)
+      let result = await pipeline.predict(job, settings: config)
+      #expect(result.choices.first?.surface == expected)
+      editor.dictionary = result.dictionary
+      _ = editor.act(.space)
+      #expect(editor.candidates.first == expected)
+    }
+  }
+}

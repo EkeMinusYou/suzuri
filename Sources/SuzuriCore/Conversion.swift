@@ -69,8 +69,18 @@ public struct Converter: Sendable {
           if i == j {
             paths[j + 1].append((path + src, score - (converted == true ? switchCost : 0)))
           }
+          // Adjacent substitutions pay the same two transitions as a kana
+          // gap unless a preserved suffix already marks the boundary.
+          let boundary: Int
+          if let last = path.last, converted == true {
+            boundary = last.text.last == last.reading.last ? 0 : 2 * switchCost
+          } else {
+            boundary = path.isEmpty ? 0 : switchCost
+          }
           for (rank, value) in options.prefix(5).enumerated() where value != key {
-            let gain = key.count * 6 - 5 - rank - (converted == false ? switchCost : 0)
+            // An unchanged ending is not evidence for the dictionary stem.
+            let suffix = zip(key.reversed(), value.reversed()).prefix(while: ==).count
+            let gain = (key.count - suffix) * 6 - 5 - rank - boundary
             paths[j + 1].append((path + src.merged(value), score + gain))
           }
         }
@@ -80,7 +90,12 @@ public struct Converter: Sendable {
     var boundaries = Set<[Range<Int>]>()
     var distinct = [[Piece]]()
     var others = [[Piece]]()
-    for (path, _) in paths[parts.count].sorted(by: { $0.1 > $1.1 }) {
+    for (path, _) in paths[parts.count].sorted(by: {
+      if $0.1 != $1.1 { return $0.1 > $1.1 }
+      // Prefer fewer substitutions regardless of AZIK stroke grouping.
+      return $0.0.filter { $0.text != $0.reading }.count
+        < $1.0.filter { $0.text != $0.reading }.count
+    }) {
       let spans = path.filter { $0.text != $0.reading }.map(\.range)
       if boundaries.insert(spans).inserted { distinct.append(path) } else { others.append(path) }
       if distinct.count == 6 { break }
