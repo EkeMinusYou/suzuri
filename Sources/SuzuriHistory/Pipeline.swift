@@ -47,13 +47,21 @@ public actor Pipeline {
       }
     }
   }
+  package func notes(for piece: Piece) -> DictionaryEntry {
+    open()
+    if !loaded, lexicon == nil, let terms { lexicon = Lexicon(terms) }
+    return DictionaryEntry(
+      word: piece.text, reading: piece.reading,
+      personal: try? store?.annotation(piece.reading, word: piece.text),
+      skk: lexicon?.annotation(piece.reading, word: piece.text))
+  }
   public func predict(_ job: Request, settings: Settings) -> Response {
     guard !Task.isCancelled else { return Response([]) }
     open()
     if !loaded {
       loaded = true
       if let englishURL { english = EnglishLexicon(englishURL) }
-      if let terms { lexicon = Lexicon(terms) }
+      if lexicon == nil, let terms { lexicon = Lexicon(terms) }
       if let weights { decoder = try? Decoder(url: weights) }
     }
     if !settings.dictionary.isEmpty, imported != settings.dictionary,

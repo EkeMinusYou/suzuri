@@ -39,6 +39,29 @@ final class Lexicon {
     else { return [] }
     return String(cString: text).split(separator: "/").map(String.init)
   }
+  func annotation(_ reading: String, word: String) -> String? {
+    var handle: OpaquePointer?
+    guard
+      sqlite3_prepare_v2(
+        db, "SELECT note FROM annotations WHERE key=? AND word=?",
+        -1, &handle, nil) == SQLITE_OK, let stmt = handle
+    else { return nil }
+    defer { sqlite3_finalize(stmt) }
+    let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    func findNote(_ key: String, _ text: String) -> String? {
+      defer { sqlite3_reset(stmt) }
+      guard sqlite3_bind_text(stmt, 1, key, -1, transient) == SQLITE_OK,
+        sqlite3_bind_text(stmt, 2, text, -1, transient) == SQLITE_OK,
+        sqlite3_step(stmt) == SQLITE_ROW, let note = sqlite3_column_text(stmt, 0)
+      else { return nil }
+      return String(cString: note)
+    }
+    if let exact = findNote(reading, word) { return exact }
+    // Match the same one-kana inflection used by add(_:to:).
+    guard let last = reading.last, word.last == last, let initial = Self.consonants[last]
+    else { return nil }
+    return findNote(String(reading.dropLast()) + initial, String(word.dropLast()))
+  }
   func add(_ reading: String, to words: inout [String: [String]]) {
     let chars = Array(reading.suffix(256))
     var visited = Set<String>()

@@ -5,6 +5,12 @@ import sys
 
 source, output = map(pathlib.Path, sys.argv[1:])
 with sqlite3.connect(output) as db:
+    db.execute("BEGIN")
+    db.execute("DROP TABLE IF EXISTS annotations")
+    db.execute(
+        "CREATE TABLE annotations(key TEXT, word TEXT, note TEXT NOT NULL, "
+        "PRIMARY KEY(key, word)) WITHOUT ROWID"
+    )
     db.execute("DROP TABLE IF EXISTS terms")
     db.execute("CREATE TABLE terms(key TEXT PRIMARY KEY, words TEXT) WITHOUT ROWID")
     with source.open(encoding="euc_jp") as lines:
@@ -16,8 +22,13 @@ with sqlite3.connect(output) as db:
                 continue
             options = []
             for item in body.split("/"):
-                word = item.partition(";")[0]
+                word, _, note = item.partition(";")
                 if word and not word.startswith(("(", "[")) and not word.endswith("]"):
                     options.append(word)
+                    if note.strip():
+                        db.execute(
+                            "INSERT OR REPLACE INTO annotations VALUES (?,?,?)",
+                            (key, word, note.strip()),
+                        )
             if options:
                 db.execute("INSERT OR REPLACE INTO terms VALUES (?,?)", (key, "/".join(options)))

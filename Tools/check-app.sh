@@ -30,5 +30,6 @@ terms="$app/Contents/Resources/terms.sqlite"
 if [ -f "$terms" ]; then
   test "$(sqlite3 -readonly "$terms" 'PRAGMA quick_check')" = ok
   test "$(sqlite3 -readonly "$terms" 'SELECT EXISTS(SELECT 1 FROM terms)')" = 1
+  test "$(sqlite3 -readonly "$terms" 'SELECT EXISTS(SELECT 1 FROM annotations)')" = 1
 fi
 VECLIB_MAXIMUM_THREADS=1 nice -n 12 "$binary" --self-check

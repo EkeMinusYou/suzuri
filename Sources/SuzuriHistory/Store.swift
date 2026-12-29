@@ -73,6 +73,11 @@ public final class Store {
       "CREATE TABLE IF NOT EXISTS personal(reading TEXT,word TEXT, PRIMARY KEY(reading,word))")
     try run(
       """
+      CREATE TABLE IF NOT EXISTS personal_notes(
+        reading TEXT, word TEXT, note TEXT NOT NULL, PRIMARY KEY(reading,word)) WITHOUT ROWID
+      """)
+    try run(
+      """
       CREATE TABLE IF NOT EXISTS continuations(
         app TEXT NOT NULL, phrase TEXT NOT NULL, uses INTEGER NOT NULL,
         PRIMARY KEY(app,phrase)) WITHOUT ROWID
@@ -262,10 +267,24 @@ public final class Store {
           if word.isEmpty || word.hasPrefix("(") || word.hasPrefix("[") || word.hasSuffix("]") {
             continue
           }
-          try run("INSERT OR IGNORE INTO personal VALUES(?,?)", [String(entry[0]), String(word)])
+          let pair = [String(entry[0]), String(word)]
+          try run("INSERT OR IGNORE INTO personal VALUES(?,?)", pair)
+          let note = item.dropFirst(word.count).dropFirst().trimmingCharacters(in: .whitespaces)
+          if note.isEmpty {
+            try run("DELETE FROM personal_notes WHERE reading=? AND word=?", pair)
+          } else {
+            try run("INSERT OR REPLACE INTO personal_notes VALUES(?,?,?)", pair + [note])
+          }
         }
       }
     }
+  }
+  func annotation(_ reading: String, word: String) throws -> String? {
+    var result: String?
+    try run("SELECT note FROM personal_notes WHERE reading=? AND word=?", [reading, word]) {
+      if let note = sqlite3_column_text($0, 0) { result = String(cString: note) }
+    }
+    return result
   }
   func refreshEpoch() throws {
     generation = try epoch()

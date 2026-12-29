@@ -98,6 +98,21 @@ public struct Editor: Sendable {
   public var selecting: Bool { menu != nil }
   public var candidates: [String] { menu?.options.map { render($0).text } ?? [] }
   public var selected: Int { menu?.index ?? 0 }
+  // In a sentence, prefer the word that distinguishes this option from the first.
+  package var annotationTarget: Piece? {
+    guard let menu else { return nil }
+    let words = menu.options[menu.index].filter { part in
+      !part.fixed && part.text.utf16.count <= 64 && part.text.contains(where: { $0.isLetter })
+    }
+    if menu.index > 0 {
+      let original = Dictionary(uniqueKeysWithValues: menu.options[0].map { ($0.range, $0.text) })
+      if let changed = words.first(where: { original[$0.range] != $0.text && $0.reading != $0.text }
+      ) {
+        return changed
+      }
+    }
+    return words.first { $0.reading != $0.text } ?? words.first
+  }
   package static let pageSize = 9
   mutating func chooseRow(_ number: Int) -> Bool {
     guard let m = menu, (1...Self.pageSize).contains(number) else { return false }
