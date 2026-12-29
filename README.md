@@ -32,6 +32,8 @@ Tools/build-app.sh
 Tools/check-app.sh
 ```
 
+資材を用意して SUZURI_RULES を設定した後は `Tools/verify-release.sh` で Release テスト、実モデル評価、アプリ作成と検査を一括実行できる。固定例の第一候補が仕様例 15 件、追加例 18 件を下回る場合、候補内に正解がない場合、長文の最終表示が変わった場合はアプリ作成前に停止する。処理時間は記録のみ。インストールや入力ソースの操作は行わない。
+
 ビルド結果は `.build/SuzuriDev.app`。指定した AZIK ファイルをコピーし、元ファイルには書き込まない。モデル未指定時は辞書と読みだけで動作する。ビルド時に libzstd とライセンスを同梱し、アドホック署名とオフライン検査が成功してからビルド結果を置き換える。check-app.sh で再検査できる。macOS 13 を最小ターゲットにしているが、手元の libzstd は macOS 27 用で、旧 OS での動作は未確認。
 
 - 重みは Miwa-Keita の [zenz-v3.5-xsmall-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf)（CC BY-SA 4.0、無変更）。参照用 llama.cpp は組み込まない。
