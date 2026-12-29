@@ -20,6 +20,8 @@ macOS 向けのローカル日本語 IME。現在は Apple Silicon 用の開発�
 
 通常入力では完成したかなが既に確定しているので、Enter は改行・送信になる。未確定の読みが残る場合は Enter で確定する。変換開始は右親指の `:` を1回押す。変換中と Abbrev 中は ▽、候補選択中は ▼ が付き、確定時に消える。Abbrev 中は入力位置の近くに `ABC` と表示する。英字を消し切ってからもう一度 Backspace を押すと直前のモードに戻る。変換の開始文字は config.toml の conversionKey、一時英数入力は keybindings.toml の abbrev で変更する。live を false にすると指定範囲でも Space まで読みを表示する。
 
+Suzuri 内で英数（英数キーまたは Shift+F10）とひらがな（かなキーまたは Shift+F8）を切り替えると、入力位置に「A」または「あ」が約 0.7 秒表示される。次の入力で表示は消える。macOS の入力ソース切り替えには反応しない。
+
 ## インストールしないテスト
 
 Swift 6.1 以降と pkg-config、libzstd の開発ファイルが必要。Homebrew では pkgconf と zstd に相当する。通常テストは合成打鍵と一時 DB を使う。モデル、通信、個人辞書、入力ソースの登録、実キー送信は不要。

@@ -3,7 +3,7 @@ import AppKit
 @main
 struct CheckPanels {
   @MainActor
-  static func main() {
+  static func main() async throws {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     let menu = InputPanel()
@@ -36,9 +36,25 @@ struct CheckPanels {
     menu.present()
     precondition(inFront(menu, overlay))
     precondition(menu.isVisible && !menu.isKeyWindow)
-    overlay.orderOut(nil)
-    menu.orderOut(nil)
+    overlay.hide()
+    menu.hide()
     precondition(!menu.isVisible && !overlay.isVisible)
+    for message in ["A", "あ"] {
+      let badge = view.configure(
+        candidates: [], selected: 0, pageSize: 9, message: message, isError: false, maxWidth: 500)
+      precondition(badge.width < size.width && badge.height < size.height)
+      menu.setContentSize(badge)
+      menu.present(for: .milliseconds(40))
+      precondition(menu.isVisible && !menu.isKeyWindow)
+      try await Task.sleep(for: .milliseconds(120))
+      precondition(!menu.isVisible)
+    }
+    // A previous badge must never dismiss a replacement candidate list.
+    menu.present(for: .milliseconds(40))
+    menu.present()
+    try await Task.sleep(for: .milliseconds(120))
+    precondition(menu.isVisible)
+    menu.hide()
     print("Panel check passed")
   }
 }

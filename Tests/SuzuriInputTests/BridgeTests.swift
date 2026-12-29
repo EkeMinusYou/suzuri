@@ -489,3 +489,25 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   h.editor.receive(ranked, for: menu)
   #expect(h.editor.candidates.first == "今日")
 }
+
+@Test func modeIndicatorFollowsInternalModeChangesOnly() throws {
+  var settings = Settings(rules: try Rules(""))
+  settings.bindings["ctrl-e"] = .direct
+  var editor = Editor(rules: settings.rules)
+  func press(_ key: String) -> String? {
+    let prior = editor
+    _ = editor.key(key, character: nil, settings: settings)
+    return editor.modeIndicator(from: prior)
+  }
+  #expect(editor.modeIndicator(from: nil) == nil)
+  #expect(press("eisu") == "A")
+  #expect(press("eisu") == nil)
+  #expect(press("kana") == "あ")
+  #expect(press("shift-f10") == "A")
+  #expect(press("shift-f8") == "あ")
+  #expect(press("ctrl-e") == "A")
+  #expect(press("/") == nil)
+  #expect(editor.abbrev)
+  #expect(press("backspace") == nil)
+  #expect(editor.direct)
+}

@@ -165,3 +165,10 @@ public struct PendingUpdate {
     return InputBridge.prepare([], editor: &editor, prior: prior, to: input)
   }
 }
+
+extension Editor {
+  package func modeIndicator(from prior: Editor?) -> String? {
+    guard let prior, !prior.abbrev, !abbrev, prior.direct != direct else { return nil }
+    return direct ? "A" : "あ"
+  }
+}

@@ -21,7 +21,7 @@ private final class Preview {
   private var area = NSRect.zero
 
   func hide() {
-    if window.isVisible { window.orderOut(nil) }
+    window.hide()
     updateAnnotation(nil)
   }
 
@@ -56,8 +56,9 @@ private final class Preview {
     window.ignoresMouseEvents = true
     window.contentView = panel
   }
-  func show(_ editor: Editor, _ input: IMKTextInput, error: String? = nil) {
-    let message = error ?? (editor.abbrev ? "ABC" : "")
+  func show(_ editor: Editor, _ input: IMKTextInput, prior: Editor? = nil, error: String? = nil) {
+    let indicator = error == nil && !editor.selecting ? editor.modeIndicator(from: prior) : nil
+    let message = error ?? (editor.abbrev ? "ABC" : indicator ?? "")
     guard editor.selecting || !message.isEmpty else {
       hide()
       return
@@ -75,7 +76,7 @@ private final class Preview {
     let below = rect.minY - size.height - 3
     let y = max(area.minY, min(area.maxY - size.height, below < area.minY ? rect.maxY + 3 : below))
     window.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
-    window.present()
+    window.present(for: indicator == nil ? nil : .milliseconds(700))
     updateAnnotation(error == nil ? editor.annotationTarget : nil)
   }
 }
@@ -159,7 +160,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
     let current = editor.hasMarkedText ? DraftOwner(input) : nil
     guard revision == draft.revision else { return handled }
     owner = current
-    preview.show(editor, input, error: error)
+    preview.show(editor, input, prior: prior, error: error)
     guard revision == draft.revision else { return handled }
     if handled, let request = editor.request, let owner {
       let pending = PendingUpdate(request: request, owner: owner)

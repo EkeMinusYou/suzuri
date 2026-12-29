@@ -26,7 +26,7 @@ final class CandidateView: NSView {
     let widest = rows.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
     needsDisplay = true
     return NSSize(
-      width: min(maxWidth, max(list ? 158 : 56, ceil(widest) + (list ? 54 : 24))),
+      width: min(maxWidth, max(list ? 158 : 36, ceil(widest) + (list ? 54 : 24))),
       height: rowHeight * CGFloat(rows.count) + (footer.isEmpty ? 10 : 34))
   }
 
@@ -73,7 +73,8 @@ final class CandidateView: NSView {
       let x: CGFloat = list ? 34 : 12
       label(
         text, font, color,
-        NSRect(x: x, y: row.minY, width: bounds.width - x - 12, height: rowHeight))
+        NSRect(x: x, y: row.minY, width: bounds.width - x - 12, height: rowHeight),
+        alignment: !list && !isError ? .center : .left)
     }
     if !footer.isEmpty {
       NSColor.separatorColor.setFill()
