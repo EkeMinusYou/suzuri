@@ -374,6 +374,7 @@ public struct Editor: Sendable {
     if action == .explicitSpace || (action == .space && (abbrev || !active)) {
       if selecting { accept() }
       if !active && !abbrev {
+        previous = nil
         return [
           .commit(Commit(id: UUID(), app: app, parts: [], text: " ", manual: false, exceptions: []))
         ]
@@ -381,14 +382,26 @@ public struct Editor: Sendable {
       edit(cursor..<cursor, [Stroke(char: " ", literal: true)])
       return []
     }
-    if action == .undo && !active && !abbrev, let (event, keys, old) = previous {
-      strokes = keys
-      segments = event.parts
-      cursor = keys.count
-      exceptions = event.exceptions
+    if action == .undo && !selecting && !abbrev, let (event, keys, old) = previous {
+      let offset = keys.count
+      let shifted = segments.map { p in
+        var part = p
+        part.range = p.range.lowerBound + offset..<p.range.upperBound + offset
+        return part
+      }
+      strokes = keys + strokes
+      segments = event.parts + shifted
+      locked = segments.map { p in
+        var part = p
+        part.fixed = true
+        return part
+      }
+      choices = []
+      cursor += offset
+      exceptions = event.exceptions.union(exceptions.map { $0 + offset })
       context = old
       previous = nil
-      manual = event.manual
+      manual = event.manual || manual
       invalidate()
       return [.undo(event.id, event.text)]
     }

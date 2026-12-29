@@ -109,21 +109,23 @@ final class Controller: IMKInputController, @unchecked Sendable {
       await pipeline.save(events, enabled: enabled)
     }
   }
-  private func update(_ input: IMKTextInput, _ effects: [Effect]) -> Bool {
+  private func update(_ input: IMKTextInput, _ effects: [Effect], prior: Editor? = nil) -> Bool {
     work?.cancel()
     var client = Client(input: input)
     for event in effects {
       if case .undo(_, let text) = event {
-        let selection = input.selectedRange()
+        guard let prior else { return false }
+        let range = prior.active ? input.markedRange() : input.selectedRange()
         let length = text.utf16.count
-        guard selection.length == 0, selection.location != NSNotFound, selection.location >= length
+        guard range.location != NSNotFound, range.location >= length,
+          range.length == prior.marked.utf16.count
         else {
-          _ = editor.act(.cancel)
+          editor = prior
           return false
         }
-        let r = NSRange(location: selection.location - length, length: length)
-        guard input.attributedSubstring(from: r)?.string == text else {
-          _ = editor.act(.cancel)
+        let r = NSRange(location: range.location - length, length: length + range.length)
+        guard input.attributedSubstring(from: r)?.string == text + prior.marked else {
+          editor = prior
           return false
         }
         client.replacement = r
@@ -188,8 +190,9 @@ final class Controller: IMKInputController, @unchecked Sendable {
           && $0.unicodeScalars.allSatisfy { $0.value >= 32 && $0.value < 0xf700 && $0.value != 127 }
           ? $0 : nil
       }
+      let prior = editor
       let actions = editor.key(key, character: printable, settings: settings)
-      return update(input, actions)
+      return update(input, actions, prior: prior)
     }
   }
   override func commitComposition(_ sender: Any!) {

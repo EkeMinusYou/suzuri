@@ -128,3 +128,20 @@ private struct Fake: TextClient {
   _ = e.act(.space)
   #expect(e.candidates.contains("今日"))
 }
+
+@Test func undoAutoCommitKeepsFollowingDraft() throws {
+  var e = try editor()
+  e.feed("kyp.")
+  guard case .commit(let event) = e.feed("ha").first else {
+    Issue.record("auto")
+    return
+  }
+  guard case .undo(let id, let text) = e.act(.undo).first else {
+    Issue.record("undo")
+    return
+  }
+  #expect(id == event.id && text == "きょう。")
+  #expect(e.raw == "kyp.ha" && e.marked == "きょう。は" && e.context.isEmpty)
+  _ = e.act(.backspace)
+  #expect(e.marked == "きょう。h")
+}
