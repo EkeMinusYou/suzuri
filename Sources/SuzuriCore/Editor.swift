@@ -62,7 +62,7 @@ public struct Editor: Sendable {
   public private(set) var cursor = 0
   public private(set) var suggestion = ""
   public private(set) var context = ""
-  private var strokes = [Stroke]()
+  var strokes = [Stroke]()
   private var locked = [Piece]()
   private var segments = [Piece]()
   private var choices = [[Piece]]()

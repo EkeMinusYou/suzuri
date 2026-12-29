@@ -9,6 +9,7 @@ let package = Package(
     .target(name: "SuzuriZenz"),
     .executableTarget(name: "zenzbench", dependencies: ["SuzuriZenz"]),
     .target(name: "SuzuriCore"),
+    .executableTarget(name: "SuzuriIME", dependencies: ["SuzuriCore", "SuzuriZenz"]),
     .executableTarget(name: "suzuri", dependencies: ["SuzuriCore", "SuzuriZenz"]),
     .testTarget(name: "SuzuriCoreTests", dependencies: ["SuzuriCore", "SuzuriZenz"]),
   ]

@@ -84,3 +84,23 @@ extension Editor {
   #expect(event.text == "きょう。」")
   #expect(e.marked == "h")
 }
+
+private struct Fake: TextClient {
+  var calls = [String]()
+  mutating func mark(_ text: String, utf16Caret: Int) { calls.append("mark \(text) \(utf16Caret)") }
+  mutating func insert(_ text: String) { calls.append("insert " + text) }
+}
+@Test func delivery() throws {
+  var e = try editor()
+  var client = Fake()
+  e.feed("/👩‍💻")
+  let end = e.act(.enter)
+  #expect(e.deliver(end, to: &client))
+  #expect(client.calls == ["mark 👩‍💻 5"])
+  _ = e.act(.space)
+  let accept = e.act(.enter)
+  #expect(e.deliver(accept, to: &client))
+  let commit = e.act(.enter)
+  if !e.deliver(commit, to: &client) { client.calls.append("enter") }
+  #expect(client.calls == ["mark 👩‍💻 5", "mark 👩‍💻 5", "insert 👩‍💻", "enter"])
+}

@@ -1,0 +1,174 @@
+@preconcurrency import InputMethodKit
+import SuzuriCore
+import SuzuriZenz
+
+private let noRange = NSRange(location: NSNotFound, length: 0)
+private struct Client: TextClient {
+  let input: IMKTextInput
+  var replacement = noRange
+  func insert(_ text: String) { input.insertText(text, replacementRange: noRange) }
+  func mark(_ text: String, utf16Caret: Int) {
+    input.setMarkedText(
+      text, selectionRange: NSRange(location: utf16Caret, length: 0), replacementRange: replacement)
+  }
+}
+
+private actor Runtime {
+  static let shared = Runtime()
+  private var model: Decoder?
+  private var loaded = false
+  func predict(_ job: Request) -> Response {
+    if !loaded {
+      loaded = true
+      if let url = Bundle.main.url(forResource: "model", withExtension: "gguf") {
+        model = try? Decoder(url: url)
+      }
+    }
+    guard let text = try? model?.convert(job.reading, context: job.context) else {
+      return Response([])
+    }
+    return Response([job.pieces.merged(text)])
+  }
+}
+
+@MainActor
+private final class Preview {
+  let window = NSPanel(
+    contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+    defer: true)
+  let label = NSTextField(labelWithString: "")
+  init() {
+    window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.popUpMenuWindow)))
+    window.hasShadow = true
+    window.ignoresMouseEvents = true
+    window.contentView?.addSubview(label)
+  }
+  func show(_ editor: Editor, _ input: IMKTextInput, error: String? = nil) {
+    let first = editor.selected / 8 * 8
+    let lines = editor.candidates.enumerated().dropFirst(first).prefix(8).map {
+      ($0.offset == editor.selected ? "▶  " : "    ") + $0.element
+    }
+    label.stringValue =
+      error ?? (editor.selecting ? lines.joined(separator: "\n") : editor.suggestion)
+    guard !label.stringValue.isEmpty else {
+      window.orderOut(nil)
+      return
+    }
+    label.textColor = editor.selecting || error != nil ? .labelColor : .secondaryLabelColor
+    label.font = .systemFont(ofSize: 16)
+    label.sizeToFit()
+    label.setFrameOrigin(NSPoint(x: 10, y: 6))
+    let size = NSSize(width: label.frame.width + 20, height: label.frame.height + 12)
+    var rect = NSRect.zero
+    _ = input.attributes(forCharacterIndex: 0, lineHeightRectangle: &rect)
+    let area =
+      NSScreen.screens.first { $0.frame.contains(rect.origin) }?.visibleFrame ?? NSScreen.main?
+      .visibleFrame ?? rect
+    let x = max(area.minX, min(rect.minX, area.maxX - size.width))
+    let y = rect.minY - size.height < area.minY ? rect.maxY : rect.minY - size.height
+    window.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
+    window.orderFrontRegardless()
+  }
+}
+
+@MainActor
+@objc(SuzuriInputController)
+final class Controller: IMKInputController, @unchecked Sendable {
+  private var editor = Editor(rules: try! Rules(""))
+  private var settings = Settings(rules: try! Rules(""))
+  private var work: Task<Void, Never>?
+  private var focused = false
+  private lazy var preview = Preview()
+  private var error: String?
+  private func refresh(_ input: IMKTextInput) {
+    let id = input.bundleIdentifier() ?? ""
+    let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+      ".config/suzuri-dev")
+    do {
+      settings = try Settings(folder: folder, app: id)
+      error = nil
+    } catch { self.error = String(describing: error) }
+    if !focused || editor.app != id {
+      editor = Editor(rules: settings.rules, app: id, direct: settings.direct)
+      focused = true
+    }
+    editor.rules = settings.rules
+    editor.autoCommit = settings.autoCommit
+    editor.spacing = settings.spacing
+  }
+  private func update(_ input: IMKTextInput, _ effects: [Effect]) -> Bool {
+    work?.cancel()
+    var client = Client(input: input)
+    let handled = editor.deliver(effects, to: &client)
+    preview.show(editor, input, error: error)
+    if handled, settings.live, let request = editor.request {
+      work = Task { [weak self] in
+        do { try await Task.sleep(for: .milliseconds(24)) } catch { return }
+        let response = await Runtime.shared.predict(request)
+        guard !Task.isCancelled, let self, let target = self.client() else { return }
+        self.editor.receive(response, for: request)
+        var output = Client(input: target)
+        self.editor.deliver([], to: &output)
+        self.preview.show(self.editor, target, error: self.error)
+      }
+    }
+    return handled
+  }
+  override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
+    nonisolated(unsafe) let source = sender
+    nonisolated(unsafe) let keyEvent = event
+    return MainActor.assumeIsolated {
+      guard let input = source as? IMKTextInput, let event = keyEvent, event.type == .keyDown else {
+        return false
+      }
+      if !editor.active && !editor.abbrev { refresh(input) }
+      let flags = event.modifierFlags
+      if !flags.intersection([.command, .option]).isEmpty { return false }
+      let codes: [UInt16: String] = [
+        36: "return", 76: "return", 48: "tab", 49: "space", 51: "backspace", 53: "escape",
+        117: "delete", 123: "left", 124: "right", 125: "down", 126: "up", 104: "kana", 102: "eisu",
+        100: "f8", 109: "f10",
+      ]
+      let base = codes[event.keyCode] ?? event.charactersIgnoringModifiers?.lowercased() ?? ""
+      let key =
+        (flags.contains(.control) ? "ctrl-" : "") + (flags.contains(.shift) ? "shift-" : "") + base
+      let char = event.characters?.first
+      let printable = char.flatMap {
+        !flags.contains(.control) && !$0.isNewline
+          && $0.unicodeScalars.allSatisfy { $0.value >= 32 && $0.value < 0xf700 && $0.value != 127 }
+          ? $0 : nil
+      }
+      let actions = editor.key(key, character: printable, settings: settings)
+      return update(input, actions)
+    }
+  }
+  override func commitComposition(_ sender: Any!) {
+    nonisolated(unsafe) let source = sender
+    MainActor.assumeIsolated {
+      guard let target = (source as? IMKTextInput) ?? client() else { return }
+      let effects = editor.commit()
+      _ = update(target, effects)
+    }
+  }
+  override func deactivateServer(_ sender: Any!) {
+    nonisolated(unsafe) let source = sender
+    MainActor.assumeIsolated {
+      work?.cancel()
+      let effects = editor.blur()
+      if let target = (source as? IMKTextInput) ?? client() {
+        var output = Client(input: target)
+        editor.deliver(effects, to: &output)
+      }
+      preview.window.orderOut(nil)
+      focused = false
+    }
+    super.deactivateServer(sender)
+  }
+}
+
+let app = NSApplication.shared
+guard let id = Bundle.main.bundleIdentifier,
+  let name = Bundle.main.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String
+else { exit(2) }
+let server = IMKServer(name: name, bundleIdentifier: id)
+app.run()
