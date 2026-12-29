@@ -1,0 +1,393 @@
+import Foundation
+
+public enum Action: String, Sendable, CaseIterable {
+  case enter, space, explicitSpace, abbrev, backspace, delete, left, right, home, end, next,
+    previous, cancel, japanese, direct, shorten, extend, tab, kana, halfKana, wide, undo, reconvert
+}
+
+public struct Request: Sendable {
+  public let session: UUID
+  public let generation: Int
+  public let pieces: [Piece]
+  public let raw: [Character]
+  public let context: String
+  public let app: String
+  public var reading: String { pieces.reading }
+}
+public struct Response: Sendable {
+  public var choices: [[Piece]]
+  public var completion: String
+  public init(_ choices: [[Piece]], completion: String = "") {
+    self.choices = choices
+    self.completion = completion
+  }
+}
+
+public struct Commit: Sendable {
+  public let id: UUID
+  public let app: String
+  public let parts: [Piece]
+  public let text: String
+  public let manual: Bool
+  public let exceptions: Set<Int>
+}
+public enum Effect: Sendable {
+  case commit(Commit)
+  case pass, clear
+  case undo(UUID, String)
+  case reconvert
+}
+
+private struct Menu: Sendable {
+  let original: [Piece]
+  var target: Range<Int>
+  var options: [[Piece]]
+  var index = 0
+  var whole: Bool
+  var before: [Piece] = []
+  var after: [Piece] = []
+  var preview: [Piece] { before + options[index] + after }
+}
+
+public struct Editor: Sendable {
+  private let session = UUID()
+  private var generation = 0
+  public var rules: Rules
+  public var app: String
+  public var autoCommit = true
+  public var spacing = true
+  public var dictionary = [String: [String]]()
+  public private(set) var direct = false
+  public private(set) var abbrev = false
+  public private(set) var cursor = 0
+  public private(set) var suggestion = ""
+  public private(set) var context = ""
+  private var strokes = [Stroke]()
+  private var locked = [Piece]()
+  private var segments = [Piece]()
+  private var choices = [[Piece]]()
+  private var menu: Menu?
+  private var exceptions = Set<Int>()
+  private var previous: (Commit, [Stroke], String)?
+  private var manual = false
+  public init(rules: Rules, app: String = "", direct: Bool = false) {
+    self.rules = rules
+    self.app = app
+    self.direct = direct
+  }
+  public var raw: String { String(strokes.map(\.char)) }
+  public var active: Bool { !strokes.isEmpty }
+  public var selecting: Bool { menu != nil }
+  public var candidates: [String] { menu?.options.map { render($0).text } ?? [] }
+  public var selected: Int { menu?.index ?? 0 }
+  public var pieces: [Piece] { menu?.preview ?? segments }
+  public var marked: String { render(pieces).text }
+  public var caret: Int {
+    let pos = menu?.target.upperBound ?? cursor
+    let result = render(pieces)
+    return result.positions[pos] ?? result.text.count
+  }
+  public var request: Request? {
+    guard active, !selecting, !abbrev, !direct else { return nil }
+    return Request(
+      session: session, generation: generation, pieces: parsed(), raw: strokes.map(\.char),
+      context: context, app: app)
+  }
+  public mutating func receive(_ result: Response, for job: Request) {
+    guard job.session == session, job.generation == generation, !selecting, active else { return }
+    let valid = result.choices.filter { parts in
+      var start = 0
+      for p in parts {
+        guard p.range.lowerBound == start, !p.range.isEmpty, !p.text.isEmpty else { return false }
+        start = p.range.upperBound
+      }
+      return start == strokes.count && job.pieces.filter(\.fixed).allSatisfy { parts.contains($0) }
+    }
+    choices = valid
+    if let first = valid.first { segments = first }
+    suggestion = cursor == strokes.count ? result.completion : ""
+  }
+  private func parsed() -> [Piece] {
+    var start = 0
+    var result = [Piece]()
+    for p in locked.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) {
+      result += rules.parse(strokes, start..<p.range.lowerBound)
+      result.append(p)
+      start = p.range.upperBound
+    }
+    return result + rules.parse(strokes, start..<strokes.count)
+  }
+  private func render(_ p: [Piece]) -> Layout {
+    Layout(p, spacing: spacing, exceptions: exceptions)
+  }
+  private mutating func invalidate() {
+    generation += 1
+    suggestion = ""
+  }
+  private mutating func edit(_ range: Range<Int>, _ replacement: [Stroke]) {
+    let delta = replacement.count - range.count
+    locked = locked.compactMap { p in
+      if p.range.upperBound <= range.lowerBound { return p }
+      if p.range.lowerBound >= range.upperBound {
+        var copy = p
+        copy.range = p.range.lowerBound + delta..<p.range.upperBound + delta
+        return copy
+      }
+      return nil
+    }
+    exceptions = Set(
+      exceptions.compactMap {
+        $0 < range.lowerBound ? $0 : ($0 > range.upperBound ? $0 + delta : nil)
+      })
+    strokes.replaceSubrange(range, with: replacement)
+    cursor = range.lowerBound + replacement.count
+    choices = []
+    segments = parsed()
+    invalidate()
+    if strokes.isEmpty { manual = false }
+  }
+  private mutating func clear() {
+    strokes = []
+    cursor = 0
+    locked = []
+    segments = []
+    choices = []
+    exceptions = []
+    menu = nil
+    abbrev = false
+    manual = false
+    invalidate()
+  }
+  public mutating func commit() -> [Effect] {
+    guard active else {
+      clear()
+      return []
+    }
+    let event = Commit(
+      id: UUID(), app: app, parts: pieces, text: marked, manual: manual || selecting,
+      exceptions: exceptions)
+    previous = (event, strokes, context)
+    context = String((context + event.text).suffix(64))
+    clear()
+    return [.commit(event)]
+  }
+  public mutating func blur() -> [Effect] {
+    let events = commit()
+    previous = nil
+    context = ""
+    return events
+  }
+  public mutating func type(_ ch: Character) -> [Effect] {
+    if !abbrev && (ch == "/" || ch == " " || ch == "@" || ch == "L")
+      && !rules.completes(strokes[..<cursor], ch)
+    {
+      return act(ch == "/" ? .abbrev : ch == " " ? .space : ch == "@" ? .kana : .wide)
+    }
+    if direct { return [.pass] }
+    if selecting { accept() }
+    var effects = [Effect]()
+    if autoCommit && !abbrev && cursor == strokes.count && !"」』）》】”’。！？".contains(ch) {
+      let tail = marked.reversed().drop(while: { "」』）》】”’".contains($0) }).first
+      if let tail, "。！？".contains(tail), !")!?.".contains(ch) { effects = commit() }
+    }
+    edit(cursor..<cursor, [Stroke(char: ch, literal: abbrev)])
+    return effects
+  }
+  private mutating func accept() {
+    guard let menu else { return }
+    segments = menu.preview
+    locked.removeAll { $0.range.overlaps(menu.target) }
+    for var p in menu.options[menu.index] {
+      p.fixed = true
+      locked.append(p)
+    }
+    cursor = menu.target.upperBound
+    manual = true
+    self.menu = nil
+    choices = []
+    invalidate()
+  }
+  private func options(_ parts: [Piece], whole: Bool) -> [[Piece]] {
+    var result = [parts]
+    if whole { result += choices }
+    let range = parts.first!.range.lowerBound..<parts.last!.range.upperBound
+    let kana = rules.parse(strokes, range)
+    if !strokes[range].contains(where: { $0.literal }) {
+      for word in dictionary[kana.reading] ?? [] { result.append(kana.merged(word)) }
+      result.append(kana)
+      result.append(
+        kana.merged(
+          kana.reading.applyingTransform(.hiraganaToKatakana, reverse: false) ?? kana.reading))
+      result.append(kana.merged(String(strokes[range].map(\.char))))
+    }
+    var seen = Set<String>()
+    return result.filter { seen.insert($0.surface).inserted }
+  }
+  private mutating func moveMenu(_ action: Action) {
+    guard let m = menu else { return }
+    let all = m.preview
+    let bounds = rules.parse(strokes, 0..<strokes.count).map { $0.range.upperBound }
+    var range = m.target
+    if action == .left || action == .right {
+      let index = all.firstIndex { $0.range.lowerBound == range.lowerBound } ?? 0
+      let next =
+        m.whole
+        ? (action == .right ? 0 : all.count - 1)
+        : (action == .right
+          ? (all.firstIndex { $0.range.lowerBound >= range.upperBound } ?? 0)
+          : (index + all.count - 1) % all.count)
+      range = all[next].range
+    } else {
+      let edge =
+        action == .shorten
+        ? bounds.last { $0 < range.upperBound && $0 > range.lowerBound }
+        : bounds.first { $0 > range.upperBound }
+      guard let edge else { return }
+      range = range.lowerBound..<edge
+    }
+    func slice(_ r: Range<Int>) -> [Piece] {
+      all.flatMap { p -> [Piece] in
+        let section = p.range.clamped(to: r)
+        if section.isEmpty { return [] }
+        return section == p.range ? [p] : rules.parse(strokes, section)
+      }
+    }
+    menu = Menu(
+      original: m.original, target: range, options: options(slice(range), whole: false),
+      whole: false, before: slice(0..<range.lowerBound),
+      after: slice(range.upperBound..<strokes.count))
+  }
+  public mutating func act(_ action: Action) -> [Effect] {
+    if action == .abbrev {
+      if selecting { accept() }
+      direct = false
+      abbrev = true
+      invalidate()
+      return []
+    }
+    if action == .direct {
+      let effects = commit()
+      direct = true
+      return effects
+    }
+    if action == .japanese {
+      direct = false
+      abbrev = false
+      invalidate()
+      return []
+    }
+    if direct { return [.pass] }
+    if action == .enter {
+      let state: InputState =
+        selecting ? .selectingCandidate : abbrev ? .abbreviation : .composing(markedText: marked)
+      var result = [Effect]()
+      for a in state.enterActions {
+        switch a {
+        case .passThrough: result.append(.pass)
+        case .commit: result += commit()
+        case .acceptCandidate: accept()
+        case .finishAbbreviation:
+          abbrev = false
+          invalidate()
+        }
+      }
+      return result
+    }
+    if action == .tab {
+      guard !suggestion.isEmpty else { return [.pass] }
+      edit(cursor..<cursor, suggestion.map { Stroke(char: $0, literal: true) })
+      return []
+    }
+    if action == .space && !abbrev && !selecting && rules.completes(strokes[..<cursor], " ") {
+      return type(" ")
+    }
+    if action == .explicitSpace || (action == .space && (abbrev || !active)) {
+      if selecting { accept() }
+      if !active && !abbrev {
+        return [
+          .commit(Commit(id: UUID(), app: app, parts: [], text: " ", manual: false, exceptions: []))
+        ]
+      }
+      edit(cursor..<cursor, [Stroke(char: " ", literal: true)])
+      return []
+    }
+    if action == .undo && !active, let (event, keys, old) = previous {
+      strokes = keys
+      segments = event.parts
+      cursor = keys.count
+      exceptions = event.exceptions
+      context = old
+      previous = nil
+      manual = event.manual
+      invalidate()
+      return [.undo(event.id, event.text)]
+    }
+    if action == .reconvert && !active { return [.reconvert] }
+    if action == .cancel {
+      if let m = menu {
+        segments = m.original
+        menu = nil
+        invalidate()
+        return []
+      }
+      guard active || abbrev else { return [.pass] }
+      clear()
+      return [.clear]
+    }
+    guard active else { return [.pass] }
+    invalidate()
+    if action == .space || action == .next || action == .previous {
+      if var m = menu {
+        m.index = (m.index + (action == .previous ? -1 : 1) + m.options.count) % m.options.count
+        menu = m
+      } else if action == .space {
+        menu = Menu(
+          original: segments, target: 0..<strokes.count, options: options(segments, whole: true),
+          whole: true)
+      } else {
+        return commit() + [.pass]
+      }
+      return []
+    }
+    if selecting && [.left, .right, .shorten, .extend].contains(action) {
+      moveMenu(action)
+      return []
+    }
+    if selecting { accept() }
+    switch action {
+    case .left, .right, .home, .end:
+      let target =
+        action == .home ? 0 : action == .end ? strokes.count : cursor + (action == .left ? -1 : 1)
+      if target < 0 || target > strokes.count { return commit() + [.pass] }
+      cursor = target
+    case .backspace, .delete:
+      if render(segments).spaces.contains(cursor) {
+        exceptions.insert(cursor)
+        manual = true
+        return []
+      }
+      let i = cursor - (action == .backspace ? 1 : 0)
+      guard strokes.indices.contains(i) else { return [] }
+      edit(i..<i + 1, [])
+      if !active { return [.clear] }
+    case .kana, .halfKana, .wide:
+      let kana = rules.parse(strokes, 0..<strokes.count)
+      var value =
+        kana.reading.applyingTransform(.hiraganaToKatakana, reverse: false) ?? kana.reading
+      if action == .halfKana {
+        value = value.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? value
+      }
+      if action == .wide {
+        value = raw.applyingTransform(.fullwidthToHalfwidth, reverse: true) ?? raw
+      }
+      if action == .kana && marked == value { value = kana.reading }
+      segments = kana.merged(value)
+      segments[0].fixed = true
+      locked = segments
+      manual = true
+      choices = []
+    default: return [.pass]
+    }
+    return []
+  }
+}

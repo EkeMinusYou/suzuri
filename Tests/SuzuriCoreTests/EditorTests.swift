@@ -1,0 +1,86 @@
+import SuzuriCore
+import Testing
+
+func editor() throws -> Editor {
+  try Editor(
+    rules: Rules(
+      """
+      # ignored
+      kf,き
+      kk,きん
+      kyp,きょう
+      q,ん
+      ;,っ
+      ds,です
+      ms,ます
+      zh,←
+      zh,ずう
+      z/,・
+      z ,　
+      ha,は
+      a,あ
+      me,め
+      """))
+}
+extension Editor {
+  @discardableResult mutating func feed(_ text: String) -> [Effect] { text.flatMap { type($0) } }
+}
+@Test func strokes() throws {
+  var e = try editor()
+  e.feed("kyp")
+  #expect(e.marked == "きょう")
+  _ = e.act(.backspace)
+  #expect(e.marked == "ky")
+  e.feed("p")
+  #expect(e.marked == "きょう")
+  for value in ["ky", "k", ""] {
+    _ = e.act(.backspace)
+    #expect(e.marked == value)
+  }
+  e.feed("zhz/z ")
+  #expect(e.marked == "ずう・　")
+  e.feed("/a! b")
+  #expect(e.abbrev)
+  #expect(e.act(.enter).isEmpty)
+  #expect(e.marked == "ずう・　a! b")
+}
+@Test func stale() throws {
+  var e = try editor()
+  e.feed("kyp")
+  let job = try #require(e.request)
+  let response = Response([job.pieces.merged("今日")], completion: "は")
+  e.feed("ha")
+  e.receive(response, for: job)
+  #expect(e.marked == "きょうは")
+  _ = e.act(.backspace)
+  _ = e.act(.backspace)
+  let current = try #require(e.request)
+  e.receive(response, for: current)
+  #expect(e.marked == "今日")
+  _ = e.act(.space)
+  e.receive(Response([job.pieces.merged("京")]), for: current)
+  #expect(e.marked == "今日" && e.suggestion.isEmpty)
+  _ = e.act(.explicitSpace)
+  #expect(e.marked == "今日 ")
+  e.feed("ha")
+  #expect(e.marked == "今日 は")
+  let effects = e.act(.enter)
+  guard effects.count == 2, case .commit(let event) = effects[0], case .pass = effects[1] else {
+    Issue.record("enter")
+    return
+  }
+  #expect(event.text == "今日 は")
+  e.receive(response, for: current)
+  #expect(!e.active)
+}
+@Test func sentence() throws {
+  var e = try editor()
+  e.feed("kyp.」")
+  #expect(e.active)
+  guard case .commit(let event) = e.feed("h").first else {
+    Issue.record("commit")
+    return
+  }
+  #expect(event.text == "きょう。」")
+  #expect(e.marked == "h")
+}
