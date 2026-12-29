@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 nice -n 10 swift build -c release -j 2 --product SuzuriIME
+nice -n 12 swift build -c release -j 2 --product suzuri-dict
 stage=$(mktemp -d .build/bundle.XXXXXXXX)
 dest=.build/Suzuri.app
 cleanup() {
@@ -13,7 +14,7 @@ cleanup() {
 trap cleanup EXIT
 root="$stage/Suzuri.app"
 mkdir -p "$root/Contents/MacOS" "$root/Contents/Resources"
-cp .build/release/SuzuriIME "$root/Contents/MacOS/"
+cp .build/release/SuzuriIME .build/release/suzuri-dict "$root/Contents/MacOS/"
 cp Resources/Info.plist "$root/Contents/"
 plutil -lint "$root/Contents/Info.plist"
 if [ -n "${SUZURI_MODEL:-}" ]; then
@@ -23,7 +24,7 @@ fi
 resources="$root/Contents/Resources"
 if [ -n "${SUZURI_TERMS:-}" ]; then
   cp "$SUZURI_TERMS" "$resources/terms.sqlite"
-  cp .build/SKK-JISYO.L .build/COPYING Tools/index-skk.py "$resources/"
+  cp .build/SKK-JISYO.L .build/COPYING Sources/SuzuriDictionary/Index.swift "$resources/"
 fi
 # Relocate the build-time Homebrew dependency before signing the outer bundle.
 binary="$root/Contents/MacOS/SuzuriIME"
@@ -40,6 +41,7 @@ chmod u+w "$library"
 install_name_tool -id @rpath/libzstd.1.dylib "$library"
 install_name_tool -change "$dependency" @executable_path/../Frameworks/libzstd.1.dylib "$binary"
 codesign --force --sign - "$library"
+codesign --force --sign - "$root/Contents/MacOS/suzuri-dict"
 codesign --force --sign - "$root"
 Tools/check-app.sh "$root"
 if [ -e "$dest" ]; then

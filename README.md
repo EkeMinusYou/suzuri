@@ -33,7 +33,7 @@ CLI の各引数は一まとまりの入力。山括弧は [Action](Sources/Suzu
 
 ## 実モデルと Suzuri.app
 
-以下はリポジトリのルートから実行する。最初のスクリプトだけがネットワークを使う。Python 3 の sqlite3 と EUC-JP デコーダーで辞書を索引化する。重みと辞書は .build 以下に置き、Git に追加しない。
+以下はリポジトリのルートから実行する。最初のスクリプトだけがネットワークを使う。Swift 製の `suzuri-dict`で辞書を索引化する。重みと辞書は .build 以下に置き、Git に追加しない。
 
 ```sh
 Tools/prepare-assets.sh
@@ -53,25 +53,35 @@ Tools/check-app.sh
 ビルド結果は `.build/Suzuri.app`。SUZURI_RULES はテストと評価用。アプリには個人設定を含めない。モデル未指定時は辞書と読みだけで動作する。ビルド時に libzstd とライセンスを同梱し、アドホック署名とオフライン検査が成功してからビルド結果を置き換える。check-app.sh で再検査できる。macOS 13 を最小ターゲットにしているが、手元の libzstd は macOS 27 用で、旧 OS での動作は未確認。
 
 - 重みは Miwa-Keita の [zenz-v3.5-xsmall-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf)（CC BY-SA 4.0、無変更）。参照用 llama.cpp は組み込まない。
-- [SKK-JISYO.L](https://github.com/skk-dev/dict/blob/0a164e6b990c5eb5b59eb7d8789f08865dc2f644/SKK-JISYO.L)（SKK Development Team ほか、GPL-2.0-or-later）の読みと表記を検索用 SQLite に変換する。元ファイル、ライセンスと変換スクリプトを Suzuri.app に同梱する。送り仮名の対応は限定的。
+- [SKK-JISYO.L](https://github.com/skk-dev/dict/blob/0a164e6b990c5eb5b59eb7d8789f08865dc2f644/SKK-JISYO.L)（SKK Development Team ほか、GPL-2.0-or-later）の読みと表記を検索用 SQLite に変換する。元ファイル、ライセンスと索引生成用の Swift ソースを Suzuri.app に同梱する。送り仮名の対応は限定的。
 
 ## 標準辞書の更新
 
 アプリ同梱の SKK-JISYO.L を予備にし、更新版を `~/Library/Application Support/Suzuri/Dictionaries/` に保存する。更新後は次の変換開始時に自動で読み替える。個人辞書、学習履歴、モデル、AZIK 設定には触れない。
 
-リポジトリのルートで Python 3.9 以降を使用する。
+外部版は [SKK-JISYO.L](https://github.com/skk-dev/dict) に次の辞書を加えたローカル索引（約 221 MiB）。更新には macOS の curl と bzip2 を使う。更新中は一時ファイル、更新後は直前の索引の分も空き容量が必要になる。
+
+- [SKK-JISYO.wiktionary](https://github.com/KeenS/SKK_JISYO.wiktionary) の一般語と送り仮名付き見出しを統合する。
+- [Mozc OSS](https://github.com/google/mozc/tree/master/src/data/dictionary_oss) の語を検索し、単語コストと接続コストから複数語の候補も作る。
+- [Mozc UT jawiki](https://github.com/utuhiro78/mozcdic-ut-jawiki) の見出しを文中でも検索する。直前に Suzuri で確定した文字列が見出しの前半と一致し、境界のひらがなと入力した読みが合う場合は残りの表記も候補にする。
+
+インストール後、ターミナルで次の変数を設定する。開発中は `dict=.build/release/suzuri-dict` でもよい。
+
+```sh
+dict="$HOME/Library/Input Methods/Suzuri.app/Contents/MacOS/suzuri-dict"
+```
 
 | 操作 | コマンド |
 |---|---|
-| 選択中と前回の辞書を確認 | `Tools/dictionaries.py status` |
-| GitHub の公開版を確認 | `Tools/dictionaries.py check` |
-| 外部辞書を作成・更新 | `Tools/dictionaries.py update` |
-| 前回の辞書と入れ替え | `Tools/dictionaries.py rollback` |
-| 同梱版に戻す | `Tools/dictionaries.py bundled` |
-| 毎月 1 日正午の自動更新を登録 | `Tools/dictionaries.py monthly-on` |
-| 自動更新の登録解除 | `Tools/dictionaries.py monthly-off` |
+| 選択中と前回の辞書を確認 | `"$dict" status` |
+| GitHub の公開版を確認 | `"$dict" check` |
+| 外部辞書を作成・更新 | `"$dict" update` |
+| 前回の辞書と入れ替え | `"$dict" rollback` |
+| 同梱版に戻す | `"$dict" bundled` |
+| 毎月 1 日正午の自動更新を登録 | `"$dict" monthly-on` |
+| 自動更新の登録解除 | `"$dict" monthly-off` |
 
-初回の `check` は同梱版と同じ内容でも外部版を取得可能と表示する。自動更新は既定で無効。登録時の Python とツールの絶対パスをユーザーの LaunchAgent が参照するので、移動する場合は登録し直す。自動更新を有効にしたまま手動で戻すと次回の更新で公開版が再適用される。通信は更新ツールの `check` と `update` のみで、IME はオフラインで動作する。
+初回の `check` は外部版を取得可能と表示する。自動更新は既定で無効。登録時のツールの絶対パスをユーザーの LaunchAgent が参照するので、移動する場合は登録し直す。自動更新を有効にしたまま手動で戻すと次回の更新で公開版が再適用される。通信は更新ツールの `check` と `update` のみで、IME はオフラインで動作する。
 
 ## 確定と候補の選択
 

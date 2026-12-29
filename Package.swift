@@ -7,6 +7,9 @@ let package = Package(
   products: [.library(name: "SuzuriCore", targets: ["SuzuriCore"])],
   targets: [
     .target(name: "SuzuriZenz"),
+    .target(name: "SuzuriDictionary"),
+    .executableTarget(name: "suzuri-dict", dependencies: ["SuzuriDictionary"]),
+    .testTarget(name: "SuzuriDictionaryTests", dependencies: ["SuzuriDictionary", "SuzuriHistory", "SuzuriCore"]),
     .executableTarget(name: "evaluate", dependencies: ["SuzuriCore", "SuzuriHistory"]),
     .executableTarget(name: "zenzbench", dependencies: ["SuzuriZenz"]),
     .target(name: "SuzuriCore"),
