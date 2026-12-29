@@ -1,23 +1,3 @@
-# Suzuri 開発ガイド
-
-## 作業の基本
-
-- ユーザーへの回答と進捗報告は日本語で書く。コードコメント、コミットメッセージ、PR の説明は英語で書く。
-- リポジトリの取得には `ghq`、Git worktree の作成には `wt` を使う。
-- 作業開始時に `git status --short --branch` でブランチと既存の変更を確認する。
-- 入力動作を変更する前に [入力仕様](docs/spec.md) を読む。確定要件と試作段階の案を区別し、合意した仕様の変更は関連する実装やテストと一緒に記録する。
-
-## 自動コミット
-
-- ユーザーから別の指示がない限り、意味のある変更が一つ完成するたびに、確認を求めず自動でコミットする。複数の作業を最後にまとめてコミットしない。
-- 一つのコミットは、単独でレビューして取り消せる一つの目的に絞る。機能や修正には関連するテストと仕様更新を含める。独立した機能、リファクタリング、開発ルールの変更は分ける。ファイル数や経過時間だけで分割しない。
-- コミット前に変更に応じた検証を行う。検証で見つかった問題は修正して再確認する。環境上実行できない検証は、代替確認の内容とともに報告する。
-- 自分の変更だけをファイルまたは差分単位でステージし、`git diff --cached` と `git diff --cached --check` で内容を確認する。既存のステージ済み変更を巻き込まず、ユーザーの作業を保持する。
-- メッセージは変更の目的が伝わる簡潔な英語の命令形にする。例として `Preserve AZIK input during English detection`。
-- コミット後に作業ツリーを確認し、完了報告にコミットの短いハッシュと変更内容を含める。push、履歴の書き換え、PR 作成は明示的な依頼がある場合に行う。
-
-## IME の開発と検証
-
-- Suzuri は macOS 専用で、変換・補完・学習を端末内で完結させる。入力本文や周辺文脈を外部に送信しない。実際の入力履歴や個人辞書をログ、テストデータ、Git に残さない。
-- 打鍵処理の変更では、カスタム AZIK、英語判定、Abbrev の競合を確認する。テストには合成した打鍵列を使う。
-- 確定や非同期推論の変更では、古い結果による上書き、Enter の二重処理、未採用の補完候補の混入を検証する。アプリ連携の検証結果は単体テストと区別して報告する。
+- Respond in Japanese. Keep code comments, commit messages, and PR descriptions in English.
+- Do not preserve backward compatibility unless explicitly requested. Remove obsolete compatibility paths when changing the affected behavior.
+- Commit completed changes proactively in coherent, reviewable units after the relevant checks pass. Keep unrelated changes in separate commits.
