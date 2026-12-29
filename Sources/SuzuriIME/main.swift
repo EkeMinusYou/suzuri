@@ -91,6 +91,49 @@ private final class Preview {
 @MainActor
 @objc(SuzuriInputController)
 final class Controller: IMKInputController, @unchecked Sendable {
+  private var recentWords = [[String]]()
+  override func menu() -> NSMenu! {
+    nonisolated(unsafe) var result: NSMenu?
+    if Thread.isMainThread {
+      MainActor.assumeIsolated { result = self.inputMenu() }
+    } else {
+      DispatchQueue.main.sync { result = self.inputMenu() }
+    }
+    return result
+  }
+  private func inputMenu() -> NSMenu {
+    let menu = NSMenu()
+    menu.addItem(withTitle: "Suzuri 設定…", action: #selector(openPreferences), keyEquivalent: "")
+    recentWords = (try? Store(url: Pipeline.historyDatabase).recent()) ?? []
+    if !recentWords.isEmpty {
+      menu.addItem(.separator())
+      menu.addItem(withTitle: "単語登録を取り消す", action: nil, keyEquivalent: "").isEnabled = false
+      for (i, pair) in recentWords.prefix(5).enumerated() {
+        let item = menu.addItem(
+          withTitle: String(pair[1].prefix(28)) + "（" + String(pair[0].prefix(24)) + "）",
+          action: #selector(removeRecent(_:)), keyEquivalent: "")
+        item.tag = i
+      }
+    }
+    return menu
+  }
+  @objc private func openPreferences() {
+    NSWorkspace.shared.open(
+      Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/SuzuriSettings.app"))
+  }
+  @objc private func removeRecent(_ sender: Any?) {
+    guard
+      let item = (sender as? [String: Any])?[kIMKCommandMenuItemName] as? NSMenuItem ?? sender
+        as? NSMenuItem, recentWords.indices.contains(item.tag)
+    else { return }
+    let pair = recentWords[item.tag]
+    do {
+      try Store(url: Pipeline.historyDatabase).unregister(pair[0], word: pair[1])
+      editor.dictionary[pair[0]]?.removeAll { $0 == pair[1] }
+    } catch { NSSound.beep() }
+  }
+  private var preferenceTime = Date.distantPast
+  private var preferences = Preferences()
   private let draft = DraftState(Editor(rules: try! Rules("")))
   private var editor: Editor {
     get { draft.editor }
@@ -111,6 +154,11 @@ final class Controller: IMKInputController, @unchecked Sendable {
     let id = input.bundleIdentifier() ?? ""
     let initialMode = settings.direct
     settings = loader.refresh(app: id)
+    if Date().timeIntervalSince(preferenceTime) > 1 {
+      preferences = (try? LocalOptions.load().preferences) ?? Preferences()
+      preferenceTime = Date()
+    }
+    if loader.diagnostic == nil { preferences.apply(to: &settings) }
     if !focused || editor.app != id || settings.direct != initialMode {
       editor = Editor(rules: settings.rules, app: id, direct: settings.direct)
       focused = true
@@ -326,4 +374,10 @@ guard let id = Bundle.main.bundleIdentifier,
   let name = Bundle.main.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String
 else { exit(2) }
 let server = IMKServer(name: name, bundleIdentifier: id)
+Task.detached(priority: .background) {
+  while !Task.isCancelled {
+    try? DriveSync.run()
+    try? await Task.sleep(for: .seconds(60))
+  }
+}
 app.run()

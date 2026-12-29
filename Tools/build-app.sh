@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 nice -n 10 swift build -c release -j 2 --product SuzuriIME
 nice -n 12 swift build -c release -j 2 --product suzuri-dict
+nice -n 12 swift build -c release -j 2 --product SuzuriSettings
 stage=$(mktemp -d .build/bundle.XXXXXXXX)
 dest=.build/Suzuri.app
 cleanup() {
@@ -40,7 +41,13 @@ cp "$(pkg-config --variable=prefix libzstd)/LICENSE" "$resources/Zstd-LICENSE"
 chmod u+w "$library"
 install_name_tool -id @rpath/libzstd.1.dylib "$library"
 install_name_tool -change "$dependency" @executable_path/../Frameworks/libzstd.1.dylib "$binary"
+helper="$root/Contents/Helpers/SuzuriSettings.app"
+mkdir -p "$helper/Contents/MacOS"
+cp Resources/Settings.plist "$helper/Contents/Info.plist"
+cp .build/release/SuzuriSettings "$helper/Contents/MacOS/"
+install_name_tool -change "$dependency" @executable_path/../../../../Frameworks/libzstd.1.dylib "$helper/Contents/MacOS/SuzuriSettings"
 codesign --force --sign - "$library"
+codesign --force --sign - "$helper"
 codesign --force --sign - "$root/Contents/MacOS/suzuri-dict"
 codesign --force --sign - "$root"
 Tools/check-app.sh "$root"

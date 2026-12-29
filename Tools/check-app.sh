@@ -19,7 +19,9 @@ check_property TISInputSourceID "$id"
 check_property InputMethodConnectionName "${id}_Connection"
 test -x "$binary"
 test -x "$app/Contents/MacOS/suzuri-dict"
-for file in "$binary" "$library" "$app/Contents/MacOS/suzuri-dict"; do
+settings="$app/Contents/Helpers/SuzuriSettings.app/Contents/MacOS/SuzuriSettings"
+test -x "$settings"
+for file in "$settings" "$binary" "$library" "$app/Contents/MacOS/suzuri-dict"; do
   otool -L "$file" | awk 'NR>1 && $1 !~ /^(@executable_path|@rpath|\/System|\/usr\/lib)\// {print "Unexpected dependency: " $1; exit 1}'
 done
 for setting in kana-rule.conf config.toml keybindings.toml; do
