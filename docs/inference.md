@@ -12,7 +12,11 @@ nice -n 10 swift test -c release -j 2 --filter serialReference
 
 ZenzTests.swift に全入力 ID と貪欲出力 ID、各時点の最大 logit を固定。ID は完全一致、量子化・積和の丸めを含む最大 logit の絶対差は 0.2 未満とする。全語彙の誤差保証ではない。arm64、Swift 6.4.4 の初回測定は読み込み 75.5 ms、3 文を順に 10 周して p50 14.6 ms、p95 19.8 ms、最大 RSS 125 MB。モデルの取得は起動処理に含めない。
 
-## エディタを含む測定
+## 変換範囲指定後の評価
+
+通常のかな入力では推論しない。evaluate は読みの前に `:` を入力し、英字区間は `/` と Enter（評価データでは `|`）で指定する。第一候補は 15/15 と 18/20、候補内は 35/35。英単語の自動判別の成績は含まない。長文末尾は英字を保護した後の suru 4 打鍵を測る。
+
+## 変換範囲指定前の測定記録
 
 2026-12-30、上記の Mac で README の evaluate を Release 実行した。カスタム AZIK、SKK-JISYO.L の索引、一時 SQLite DB を使用。評価対象の入力と期待値は Sources/evaluate/main.swift にある。
 

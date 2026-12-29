@@ -4,13 +4,25 @@ macOS 向けのローカル日本語 IME。現在は Apple Silicon 用の開発�
 
 [入力仕様](docs/spec.md) ｜ [技術設計](docs/architecture.md) ｜ [推論照合](docs/inference.md) ｜ [実機テスト](docs/device.md)
 
+## 入力の基本
+
+| 打鍵 | 動作 |
+| --- | --- |
+| `yorosikune` | 「よろしくね」。完成したかなを順に確定。推論や学習は行わない |
+| `:kyphaameds` → Enter | 指定した範囲だけライブ変換して「今日は雨です」を確定 |
+| `:kyp` → Space | 「きょう」の候補を開く |
+| `/GitHub` → Enter | 「GitHub」をそのまま確定してかな入力に戻る |
+| `::` / `z/` | 「:」 / 「・」 |
+
+通常入力では完成したかなが既に確定しているので、Enter は改行・送信になる。未確定の読みが残る場合は Enter で確定する。変換開始は右親指の `:` を1回押す。変換中は ▽、候補選択中は ▼ が付き、確定時に消える。変換の開始文字は config.toml の conversionKey、一時英数入力は keybindings.toml の abbrev で変更する。live を false にすると指定範囲でも Space まで読みを表示する。
+
 ## インストールしないテスト
 
 Swift 6.1 以降と pkg-config、libzstd の開発ファイルが必要。Homebrew では pkgconf と zstd に相当する。通常テストは合成打鍵と一時 DB を使う。モデル、通信、個人辞書、入力ソースの登録、実キー送信は不要。
 
 ```sh
 nice -n 10 swift test -j 2
-.build/debug/suzuri path/to/kana-rule.conf kyp '<backspace>' p haameds '<space>' '<next>' '<enter>'
+.build/debug/suzuri path/to/kana-rule.conf :kyp '<backspace>' p haameds '<space>' '<next>' '<enter>'
 ```
 
 CLI の各引数は一まとまりの入力。山括弧は [Action](Sources/SuzuriCore/Editor.swift) の操作名。標準出力に元の打鍵も出るため、評価には架空の文だけを使う。
@@ -26,7 +38,7 @@ export SUZURI_MODEL="$PWD/.build/model.gguf"
 export SUZURI_TERMS="$PWD/.build/terms.sqlite"
 export VECLIB_MAXIMUM_THREADS=1
 nice -n 10 swift test -c release -j 2
-nice -n 10 .build/release/suzuri "$SUZURI_RULES" githubdepushsuru '<space>'
+nice -n 10 .build/release/suzuri "$SUZURI_RULES" ':/GitHub' '<enter>' 'de/push' '<enter>' suru '<space>'
 /usr/bin/time -l nice -n 10 .build/release/evaluate "$SUZURI_MODEL" "$SUZURI_RULES"
 Tools/build-app.sh
 Tools/check-app.sh
@@ -38,14 +50,13 @@ Tools/check-app.sh
 
 - 重みは Miwa-Keita の [zenz-v3.5-xsmall-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf)（CC BY-SA 4.0、無変更）。参照用 llama.cpp は組み込まない。
 - [SKK-JISYO.L](https://github.com/skk-dev/dict/blob/0a164e6b990c5eb5b59eb7d8789f08865dc2f644/SKK-JISYO.L)（SKK Development Team ほか、GPL-2.0-or-later）の読みと表記を検索用 SQLite に変換する。元ファイル、ライセンスと変換スクリプトを Suzuri.app に同梱する。送り仮名の対応は限定的。
-- 英単語の判定には、利用できる場合に限り /usr/share/dict/words も読み取り専用で使う。
 - 文章補完は定型文の文字 n-gram とアプリ別の確定履歴を使う。学習と補完が有効な場合、同じアプリで繰り返し確定した日本語の続きも最大 20 文字まで提案する。Tab で採用する。
 
 ## 確定と候補の選択
 
-未確定の文字があるときは Enter で本文だけを確定する。続けてもう一度 Enter を押すとアプリが改行・送信する。候補選択中は候補の採用、Abbrev 中は一時英数入力の終了だけを行う。
+変換中に `/` を押すと、その位置から次の Enter まで英字・記号・空白を保護する。その Enter で元の変換範囲に戻り、最後にもう一度 Enter で全体を確定する。例として `:/GitHub` → Enter → `de/push` → Enter → `suru` → Enter で「GitHub で push する」が入力できる。
 
-Space で候補を開く。1 ページに最大 9 件を表示し、選択行を強調する。Space / Ctrl+N で次、X / Ctrl+P で前の候補へ移動する。数字の 1〜9 で表示中の行を採用できる。候補選択中の Enter と同じく、採用後も未確定のまま入力を続けられる。Esc で選択前の表示に戻る。
+変換中に Space で候補を開く。1 ページに最大 9 件を表示し、選択行を強調する。Space / Ctrl+N で次、X / Ctrl+P で前の候補へ移動する。数字の 1〜9 または Enter で候補を確定する。次の文字を打っても選択中の候補が確定し、通常入力に戻る。Esc で候補を閉じて読みへ戻り、もう一度 Esc で変換を取り消す。
 
 推論が完了する前に Space を押した場合、すぐに表示できる候補を先に出す。追加候補は末尾に並び、選択中の行と既存の順序は維持される。
 
@@ -73,6 +84,7 @@ ln -s "$(cd ../dotfiles && pwd -P)/macSKK/kana-rule.conf" ~/.config/suzuri/kana-
 **config.toml**
 
 ```toml
+conversionKey = ":"
 live = true
 autoCommit = true
 spacing = true
@@ -92,6 +104,7 @@ spacing = false
 **keybindings.toml**
 
 ```toml
+"/" = "abbrev"
 "ctrl-;" = "abbrev"
 [composing]
 "ctrl-h" = "backspace"
