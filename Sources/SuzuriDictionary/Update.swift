@@ -123,7 +123,7 @@ struct Store {
     defer { try? files.removeItem(at: stage) }
     let assets = try Asset.catalog(stage)
     let ids = assets.keys.sorted().map { $0 + "=" + assets[$0]!.sha }.joined(separator: "\n")
-    let version = hex(SHA256.hash(data: Data(("v2\n" + ids).utf8)))
+    let version = hex(SHA256.hash(data: Data(("v3\n" + ids).utf8)))
     guard try needsUpdate(version) else {
       print("Up to date", version)
       return

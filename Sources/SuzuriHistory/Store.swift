@@ -84,10 +84,11 @@ public final class Store {
     try run("CREATE INDEX IF NOT EXISTS selection_key ON selections(reading,app,variant)")
     try run("CREATE TABLE IF NOT EXISTS epoch(value TEXT)")
     try run("INSERT INTO epoch SELECT '0' WHERE NOT EXISTS(SELECT 1 FROM epoch)")
+    try setupDictionaries()
     generation = try epoch()
   }
   deinit { sqlite3_close(db) }
-  private func run(
+  func run(
     _ sql: String, _ values: [String] = [], blob: Data? = nil,
     row: (OpaquePointer) throws -> Void = { _ in }
   ) throws {
@@ -123,7 +124,7 @@ public final class Store {
     }
     return value
   }
-  private func transaction(_ op: () throws -> Void) throws {
+  func transaction(_ op: () throws -> Void) throws {
     try run("BEGIN IMMEDIATE")
     do {
       try op()
@@ -209,32 +210,16 @@ public final class Store {
     }
     generation = next
   }
-  public func importSKK(_ source: String) throws {
-    try transaction {
-      for line in source.split(whereSeparator: { $0.isNewline }) where !line.hasPrefix(";") {
-        let entry = line.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
-        guard entry.count == 2 else { continue }
-        for item in entry[1].split(separator: "/") {
-          let word = item.prefix { $0 != ";" }
-          if word.isEmpty || word.hasPrefix("(") || word.hasPrefix("[") || word.hasSuffix("]") {
-            continue
-          }
-          let pair = [String(entry[0]), String(word)]
-          try run("INSERT OR IGNORE INTO personal VALUES(?,?)", pair)
-          let note = item.dropFirst(word.count).dropFirst().trimmingCharacters(in: .whitespaces)
-          if note.isEmpty {
-            try run("DELETE FROM personal_notes WHERE reading=? AND word=?", pair)
-          } else {
-            try run("INSERT OR REPLACE INTO personal_notes VALUES(?,?,?)", pair + [note])
-          }
-        }
-      }
-    }
-  }
   func annotation(_ reading: String, word: String) throws -> String? {
     var result: String?
     try run("SELECT note FROM personal_notes WHERE reading=? AND word=?", [reading, word]) {
       if let note = sqlite3_column_text($0, 0) { result = String(cString: note) }
+    }
+    if result == nil {
+      result = try strings(
+        "SELECT note FROM enabled WHERE reading=? AND word=? AND note!='' ORDER BY priority LIMIT 1",
+        [reading, word]
+      ).first
     }
     return result
   }
@@ -288,6 +273,12 @@ public final class Store {
       guard let k = sqlite3_column_text(s, 0), let word = sqlite3_column_text(s, 1) else { return }
       result[String(cString: k), default: []].append(String(cString: word))
     }
+    try run(
+      "SELECT reading,word FROM enabled WHERE reading IN (" + list
+        + ") ORDER BY priority,seq LIMIT 256", values
+    ) {
+      result[column($0, 0), default: []].append(column($0, 1))
+    }
     return result
   }
 
@@ -305,6 +296,11 @@ public final class Store {
         result.append(Variant(reading: reading, text: String(cString: p)))
       }
     }
+    for word in try strings(
+      "SELECT word FROM enabled WHERE reading=? ORDER BY priority,seq LIMIT 64", [reading])
+    {
+      result.append(Variant(reading: reading, text: word))
+    }
     return result
   }
 }
@@ -318,10 +314,9 @@ extension Store {
     ) {
       if let text = sqlite3_column_text($0, 0) { keys.append(String(cString: text)) }
     }
+    keys += try strings(
+      "SELECT reading FROM enabled WHERE reading>?1 AND reading<(?1||char(1114111)) ORDER BY priority,reading LIMIT 64",
+      [prefix])
     return keys
-  }
-
-  func register(_ key: String, word: String) throws {
-    try run("INSERT OR IGNORE INTO personal VALUES(?,?)", [key, word])
   }
 }

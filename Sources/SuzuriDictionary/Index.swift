@@ -45,6 +45,8 @@ private final class Index {
     defer { sqlite3_finalize(terms) }
     let notes = try statement("INSERT OR REPLACE INTO annotations VALUES (?,?,?)")
     defer { sqlite3_finalize(notes) }
+    let reverse = try statement("INSERT OR IGNORE INTO readings VALUES (?,?)")
+    defer { sqlite3_finalize(reverse) }
     let start = sqlite3_total_changes(db)
     let source = try String(contentsOf: url, encoding: encoding)
     for line in source.split(separator: "\n") {
@@ -62,6 +64,7 @@ private final class Index {
           continue
         }
         words.append(word)
+        try insert(reverse, word, key)
         if pair.count == 2 {
           let note = pair[1].trimmingCharacters(in: .whitespacesAndNewlines)
           if !note.isEmpty { try insert(notes, key, word, note) }
@@ -146,6 +149,7 @@ private final class Index {
       PRAGMA journal_mode=OFF;
       PRAGMA synchronous=OFF;
       BEGIN;
+      CREATE TABLE readings(word TEXT,key TEXT,PRIMARY KEY(word,key)) WITHOUT ROWID;
       CREATE TABLE terms(key TEXT PRIMARY KEY,words TEXT) WITHOUT ROWID;
       CREATE TABLE annotations(key TEXT,word TEXT,note TEXT NOT NULL,PRIMARY KEY(key,word)) WITHOUT ROWID;
       """)
@@ -163,7 +167,7 @@ private final class Index {
         try importTSV(extras.appendingPathComponent("dictionary0\(i).txt"), matrixSize: n)
       }
       try importTSV(extras.appendingPathComponent("jawiki"), matrixSize: nil)
-      try exec("CREATE INDEX titles ON jawiki(word)")
+      try exec("CREATE INDEX surfaces ON mozc(word); CREATE INDEX titles ON jawiki(word)")
     }
     if production {
       for (table, minimum) in [
