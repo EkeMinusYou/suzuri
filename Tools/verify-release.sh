@@ -15,5 +15,7 @@ done
 nice -n 12 swift test -c release -j 2
 nice -n 12 swift build -c release -j 2 --product evaluate
 /usr/bin/time -l nice -n 12 .build/release/evaluate "$SUZURI_MODEL" "$SUZURI_RULES" --check
+nice -n 12 xcrun swiftc -parse-as-library Sources/SuzuriIME/{InputPanel,CandidateView}.swift Tools/check-panels.swift -o .build/check-panels
+.build/check-panels
 Tools/build-app.sh
 Tools/check-app.sh

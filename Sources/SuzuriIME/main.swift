@@ -12,9 +12,7 @@ private let pipeline = Pipeline(
 
 @MainActor
 private final class Preview {
-  private let window = NSPanel(
-    contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
-    defer: true)
+  private let window = InputPanel()
   private let panel = CandidateView()
   private let annotation = AnnotationPanel()
   private var lookup: Task<Void, Never>?
@@ -55,11 +53,7 @@ private final class Preview {
   }
 
   init() {
-    window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.popUpMenuWindow)))
-    window.hasShadow = true
     window.ignoresMouseEvents = true
-    window.isOpaque = false
-    window.backgroundColor = .clear
     window.contentView = panel
   }
   func show(_ editor: Editor, _ input: IMKTextInput, error: String? = nil) {
@@ -81,7 +75,7 @@ private final class Preview {
     let below = rect.minY - size.height - 3
     let y = max(area.minY, min(area.maxY - size.height, below < area.minY ? rect.maxY + 3 : below))
     window.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
-    if !window.isVisible { window.orderFrontRegardless() }
+    window.present()
     updateAnnotation(error == nil ? editor.annotationTarget : nil)
   }
 }

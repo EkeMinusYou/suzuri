@@ -3,17 +3,11 @@ import SuzuriHistory
 
 @MainActor
 final class AnnotationPanel {
-  private let window = NSPanel(
-    contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
-    defer: true)
+  private let window = InputPanel()
   private let scroll = NSScrollView()
   private let label = NSTextField(wrappingLabelWithString: "")
 
   init() {
-    window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.popUpMenuWindow)))
-    window.hasShadow = true
-    window.backgroundColor = .clear
-    window.isOpaque = false
     let background = NSVisualEffectView()
     background.material = .popover
     background.state = .active
@@ -95,6 +89,6 @@ final class AnnotationPanel {
     label.attributedStringValue = content
     label.frame = NSRect(x: 0, y: 0, width: innerWidth, height: height)
     if !sameWord { label.scrollToVisible(NSRect(x: 0, y: 0, width: 1, height: 1)) }
-    if !window.isVisible { window.orderFrontRegardless() }
+    window.present()
   }
 }
