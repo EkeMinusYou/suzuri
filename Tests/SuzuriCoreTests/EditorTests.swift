@@ -221,3 +221,43 @@ private struct Fake: TextClient {
   e.feed("/")
   #expect(e.abbrev)
 }
+
+@Test func longestAZIKRuleSurvivesEditing() throws {
+  let rules = try Rules("ch,ちゅう\ncho,ちょ\no,お\n;,っ\nto,と\nxt,しゅつ\nxtsu,っ")
+  let settings = Settings(rules: rules)
+  var e = Editor(rules: rules)
+  e.feed("ch")
+  #expect(e.marked == "ちゅう")
+  e.feed("o")
+  #expect(e.marked == "ちょ")
+  _ = e.act(.backspace)
+  #expect(e.marked == "ちゅう")
+  for c in "o;to" { _ = e.key(String(c), character: c, settings: settings) }
+  #expect(e.raw == "cho;to" && e.marked == "ちょっと")
+  _ = e.act(.enter)
+  e.feed("choxtsuto")
+  #expect(e.marked == "ちょっと")
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SUZURI_RULES"] != nil))
+func referenceAZIKReadings() throws {
+  let path = try #require(ProcessInfo.processInfo.environment["SUZURI_RULES"])
+  let source = try String(contentsOfFile: path, encoding: .utf8)
+  let rules = try Rules(source)
+  let settings = Settings(rules: rules)
+  var expected = [String: String]()
+  for line in source.split(whereSeparator: \.isNewline) where line.first != "#" {
+    let fields = line.split(separator: ",", omittingEmptySubsequences: false).map {
+      $0.replacingOccurrences(of: "&comma;", with: ",")
+    }
+    expected[fields[0]] = fields[1]
+  }
+  #expect(!expected.isEmpty)
+  for (keys, reading) in expected {
+    var e = Editor(rules: rules)
+    for ch in keys {
+      _ = e.key(ch == " " ? "space" : String(ch), character: ch, settings: settings)
+    }
+    #expect(e.request?.reading == reading, "Input: \(keys)")
+  }
+}

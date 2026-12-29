@@ -9,6 +9,7 @@ public struct ConfigurationError: Error, CustomStringConvertible, Sendable {
 
 public struct Rules: Sendable {
   private var map = [String: (String, Int)]()
+  private var prefixes = Set<String>()
   private var longest = 1
   public var symbols: [String: String] = [
     ",": "、", ".": "。", "!": "！", "?": "？", "(": "（", ")": "）",
@@ -29,17 +30,20 @@ public struct Rules: Sendable {
         fields.count == 5 && key.hasSuffix(fields[4]) && fields[4].count < key.count
         ? fields[4].count : 0
       map[key] = (fields[1], key.count - carry)
+      for n in 1..<key.count { prefixes.insert(String(key.prefix(n))) }
       longest = max(longest, key.count)
     }
   }
   func match(_ keys: ArraySlice<Stroke>) -> (String, Int)? {
+    var best: (String, Int)?
     var s = ""
     for k in keys.prefix(longest) {
       if k.literal { break }
       s += String(k.char)
-      if let result = map[s] { return result }
+      if let result = map[s] { best = result }
+      if !prefixes.contains(s) { break }
     }
-    return nil
+    return best
   }
   // A suffix is eligible only when it begins at a pending rule boundary.
   func completes(_ keys: [Stroke], at cursor: Int, with ch: Character, locked: [Piece]) -> Bool {
@@ -48,7 +52,7 @@ public struct Rules: Sendable {
     for start in stride(from: cursor - 1, through: max(0, cursor - longest + 1), by: -1) {
       if keys[start].literal { break }
       suffix = String(keys[start].char) + suffix
-      guard map[suffix] != nil, match(keys[start..<cursor]) == nil else { continue }
+      guard map[suffix] != nil else { continue }
       if locked.contains(where: { $0.range.overlaps(start..<cursor) }) { continue }
       let first = locked.last(where: { $0.range.upperBound <= start })?.range.upperBound ?? 0
       if start == first
