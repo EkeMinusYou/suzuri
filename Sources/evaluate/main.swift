@@ -110,9 +110,11 @@ func evaluate() async throws -> Bool {
     _ = editor.type(":")
     var sink = Sink()
     for c in String(repeating: "kypSwift", count: count / 8) { _ = editor.type(c) }
-    let original = editor.raw
+    let original = editor.marked
+    let initial = editor
     var times = [Double]()
     for _ in 0..<12 {
+      editor = initial
       let start = DispatchTime.now().uptimeNanoseconds
       for action in [Action.home, .right, .delete, .end] {
         let effects = editor.act(action)
@@ -120,9 +122,9 @@ func evaluate() async throws -> Bool {
       }
       _ = editor.act(.home)
       _ = editor.act(.right)
-      let effects = editor.type("y")
+      let effects = editor.type("ょ")
       editor.deliver(effects, to: &sink)
-      precondition(editor.raw == original)
+      precondition(editor.marked == original)
       times.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
     }
     print("edit", count, "strokes, median ms", times.sorted()[6], "checksum", sink.bytes)

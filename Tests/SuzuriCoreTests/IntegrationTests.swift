@@ -109,7 +109,7 @@ func spacing(_ pair: (String, String)) throws {
   var e = try editor()
   e.feed("kyp")
   _ = e.key("ctrl-w", character: nil, settings: settings)
-  #expect(e.raw == "ky")
+  #expect(e.marked == "きょ")
   try "bad".write(to: url, atomically: true, encoding: .utf8)
   #expect(throws: ConfigurationError.self) { try Settings(folder: dir, app: "my.app") }
 }

@@ -33,10 +33,8 @@ extension Editor {
   e.feed("kyp")
   #expect(e.marked == "きょう")
   _ = e.act(.backspace)
-  #expect(e.marked == "ky")
-  e.feed("p")
-  #expect(e.marked == "きょう")
-  for value in ["ky", "k", ""] {
+  #expect(e.marked == "きょ")
+  for value in ["き", ""] {
     _ = e.act(.backspace)
     #expect(e.marked == value)
   }
@@ -55,7 +53,6 @@ extension Editor {
   e.feed("ha")
   e.receive(response, for: job)
   #expect(e.marked == "きょうは")
-  _ = e.act(.backspace)
   _ = e.act(.backspace)
   let current = try #require(e.request)
   e.receive(response, for: current)
@@ -234,8 +231,9 @@ private struct Fake: TextClient {
   e.feed("o")
   #expect(e.marked == "ちょ")
   _ = e.act(.backspace)
-  #expect(e.marked == "ちゅう")
-  for c in "o;to" { _ = e.key(String(c), character: c, settings: settings) }
+  #expect(e.marked == "ち")
+  _ = e.act(.backspace)
+  for c in "cho;to" { _ = e.key(String(c), character: c, settings: settings) }
   #expect(e.raw == "cho;to" && e.marked == "ちょっと")
   _ = e.act(.enter)
   e.feed(":choxtsuto")
@@ -329,4 +327,32 @@ func referenceAZIKReadings() throws {
     Issue.record("Missing digit")
     return
   }
+}
+
+@Test func deleteOneVisibleCharacterAndPreserveTheRest() throws {
+  var e = try editor()
+  e.feed("kyp")
+  let job = try #require(e.request)
+  let response = Converter().predict(job)
+  e.receive(response, for: job)
+  #expect(e.marked == "今日")
+  var forward = e
+  _ = forward.act(.home)
+  _ = forward.act(.delete)
+  #expect(forward.marked == "日" && forward.caret == 0)
+  var candidate = e
+  _ = candidate.act(.space)
+  _ = candidate.act(.backspace)
+  #expect(candidate.marked == "今" && !candidate.selecting)
+  _ = e.act(.backspace)
+  e.receive(response, for: job)
+  #expect(e.marked == "今" && e.caret == 1)
+  e.feed("ha")
+  let next = try #require(e.request)
+  e.receive(Converter().predict(next), for: next)
+  #expect(e.marked == "今は")
+  _ = e.act(.backspace)
+  #expect(e.marked == "今")
+  _ = e.act(.backspace)
+  #expect(e.marked.isEmpty)
 }

@@ -10,6 +10,8 @@ macOS 向けのローカル日本語 IME。現在は Apple Silicon 用の開発�
 | --- | --- |
 | `yorosikune` | 「よろしくね」。完成したかなを順に確定。推論や学習は行わない |
 | `:kyphaameds` → Enter | 指定した範囲だけライブ変換して「今日は雨です」を確定 |
+| `:kyp` → 今日 → Backspace | 「今」を残す |
+| `:kuro-mf` → Space | 「クローム」「Chrome」を候補に表示 |
 | `:ka:ku` | `▽か*` に続いて「く」が完成すると「書く」などの候補選択へ進む |
 | `:kyp` → Space | 「きょう」の候補を開く |
 | `/GitHub` → Enter | 「GitHub」をそのまま確定してかな入力に戻る |
@@ -23,7 +25,7 @@ Swift 6.1 以降と pkg-config、libzstd の開発ファイルが必要。Homebr
 
 ```sh
 nice -n 10 swift test -j 2
-.build/debug/suzuri path/to/kana-rule.conf :kyp '<backspace>' p haameds '<space>' '<next>' '<enter>'
+.build/debug/suzuri path/to/kana-rule.conf :kyp '<backspace>' haameds '<space>' '<next>' '<enter>'
 ```
 
 CLI の各引数は一まとまりの入力。山括弧は [Action](Sources/SuzuriCore/Editor.swift) の操作名。標準出力に元の打鍵も出るため、評価には架空の文だけを使う。

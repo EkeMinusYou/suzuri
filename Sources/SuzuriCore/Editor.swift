@@ -716,14 +716,34 @@ public struct Editor: Sendable {
       if target < 0 || target > strokes.count { return commit() + [.pass] }
       cursor = target
     case .backspace, .delete:
-      if render(segments).spaces.contains(cursor) {
+      let layout = render(segments)
+      if layout.spaces.contains(cursor) {
         exceptions.insert(cursor)
         manual = true
         return []
       }
-      let i = cursor - (action == .backspace ? 1 : 0)
-      guard strokes.indices.contains(i) else { return [] }
-      edit(i..<i + 1, [])
+      let backward = action == .backspace
+      if converting && !abbrev && okuriStart == nil {
+        // A rendered character can cover several strokes, or just part of
+        // one AZIK expansion. Keep the surviving surface of the edited piece.
+        let target = (layout.positions[cursor] ?? layout.text.count) - (backward ? 1 : 0)
+        guard target >= 0, target < layout.text.count else { return [] }
+        guard
+          let part = segments.first(where: {
+            (layout.positions[$0.range.upperBound] ?? 0) > target
+          }), let end = layout.positions[part.range.upperBound]
+        else { return [] }
+        var remaining = part.text.map { Stroke(char: $0, literal: true) }
+        let index = remaining.count - (end - target)
+        guard remaining.indices.contains(index) else { return [] }
+        remaining.remove(at: index)
+        edit(part.range, remaining)
+        cursor = part.range.lowerBound + index
+      } else {
+        let i = cursor - (backward ? 1 : 0)
+        guard strokes.indices.contains(i) else { return [] }
+        edit(i..<i + 1, [])
+      }
       if !hasMarkedText { return [.clear] }
     case .kana, .halfKana, .wide:
       let kana = rules.parse(strokes, 0..<strokes.count)
