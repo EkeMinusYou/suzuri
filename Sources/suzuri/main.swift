@@ -3,8 +3,8 @@ import SuzuriCore
 import SuzuriHistory
 
 let args = CommandLine.arguments
-if args.count == 2 && args[1] == "reset-dev-history" {
-  let db = try Store(url: Pipeline.developmentDatabase)
+if args.count == 2 && args[1] == "reset-history" {
+  let db = try Store(url: Pipeline.historyDatabase)
   try db.reset()
   exit(0)
 }

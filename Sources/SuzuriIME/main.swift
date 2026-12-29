@@ -5,7 +5,7 @@ import SuzuriInput
 
 private let pipeline = Pipeline(
   weights: Bundle.main.url(forResource: "model", withExtension: "gguf"),
-  database: Pipeline.developmentDatabase,
+  database: Pipeline.historyDatabase,
   terms: Bundle.main.url(forResource: "terms", withExtension: "sqlite"),
   englishURL: Pipeline.systemWords)
 
@@ -61,7 +61,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
   private lazy var preview = Preview()
   private var loader = SettingsLoader(
     folder: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-      ".config/suzuri-dev"),
+      ".config/suzuri"),
     bundled: Bundle.main.url(forResource: "kana-rule", withExtension: "conf"))
   private var error: String? { loader.diagnostic }
   private func refresh(_ input: IMKTextInput) {

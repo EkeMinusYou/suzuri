@@ -1,10 +1,22 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app=${1:-.build/SuzuriDev.app}
+app=${1:-.build/Suzuri.app}
 binary="$app/Contents/MacOS/SuzuriIME"
 library="$app/Contents/Frameworks/libzstd.1.dylib"
 codesign --verify --deep --strict "$app"
+plist="$app/Contents/Info.plist"
+id=com.ekeminusyou.inputmethod.Suzuri
+check_property() {
+  if [[ "$(plutil -extract "$1" raw "$plist")" != "$2" ]]; then
+    echo "Unexpected $1 in $plist" >&2
+    exit 1
+  fi
+}
+check_property CFBundleName Suzuri
+check_property CFBundleIdentifier "$id"
+check_property TISInputSourceID "$id"
+check_property InputMethodConnectionName "${id}_Connection"
 for file in "$binary" "$library"; do
   otool -L "$file" | awk 'NR>1 && $1 !~ /^(@executable_path|@rpath|\/System|\/usr\/lib)\// {print "Unexpected dependency: " $1; exit 1}'
 done

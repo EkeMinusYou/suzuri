@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 nice -n 10 swift build -c release -j 2 --product SuzuriIME
 stage=$(mktemp -d .build/bundle.XXXXXXXX)
-dest=.build/SuzuriDev.app
+dest=.build/Suzuri.app
 cleanup() {
   if [ -d "$stage/old.app" ] && [ ! -e "$dest" ]; then
     mv "$stage/old.app" "$dest" || return 1
@@ -11,7 +11,7 @@ cleanup() {
   rm -rf "$stage"
 }
 trap cleanup EXIT
-root="$stage/SuzuriDev.app"
+root="$stage/Suzuri.app"
 mkdir -p "$root/Contents/MacOS" "$root/Contents/Resources"
 cp .build/release/SuzuriIME "$root/Contents/MacOS/"
 cp Resources/Info.plist "$root/Contents/"

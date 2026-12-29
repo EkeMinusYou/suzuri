@@ -1,12 +1,12 @@
-# 開発版の実機確認
+# Suzuri の実機確認
 
-この手順は通常テストから独立している。実機インストールは利用者の明示承認後に行う。開発版は `com.ekeminusyou.inputmethod.SuzuriDev` を使い、設定は `~/.config/suzuri-dev/`、履歴は `~/Library/Application Support/SuzuriDev/` に分ける。
+この手順は通常テストから独立している。実機インストールは利用者の明示承認後に行う。Suzuri は `com.ekeminusyou.inputmethod.Suzuri` を使い、設定は `~/.config/suzuri/`、履歴は `~/Library/Application Support/Suzuri/` に分ける。
 
 ## 配置と解除
 
 1. README の手順でビルドし、`Tools/check-app.sh` で .build 内のアプリを再検査する。
-2. 配置の承認後に限り `Tools/install-dev.sh` を実行する。配置先は `~/Library/Input Methods/SuzuriDev.app`。既存ファイルがあれば中断する。登録、切り替え、常駐プロセスの停止は含まない。
-3. 配置のみを取り消す場合は Finder で上記の開発版アプリだけをゴミ箱に移す。入力ソースに追加した場合は先に通常の入力ソースに戻し、システム設定のキーボードから Suzuri Dev だけを入力ソースから外す。使用中のアプリは無理に削除しない。設定・履歴・macSKK は保持する。
+2. 配置の承認後に限り `Tools/install.sh` を実行する。配置先は `~/Library/Input Methods/Suzuri.app`。既存ファイルがあれば中断する。登録、切り替え、常駐プロセスの停止は含まない。
+3. 配置のみを取り消す場合は Finder で上記の Suzuri.app だけをゴミ箱に移す。入力ソースに追加した場合は先に通常の入力ソースに戻し、システム設定のキーボードから Suzuri だけを入力ソースから外す。使用中のアプリは無理に削除しない。設定・履歴・macSKK は保持する。
 4. 実際の有効化と入力試験は、日常利用に影響しないテスト用アカウントまたは利用者が選んだ時間帯で行う。システム設定に表示されない場合は作業を記録し、強制終了や自動ログアウトを行わない。
 
 ## 入力ソースを切り替えずに行う検証

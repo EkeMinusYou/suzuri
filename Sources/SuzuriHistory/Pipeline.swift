@@ -22,9 +22,9 @@ public actor Pipeline {
     self.weights = weights
     self.database = database
   }
-  public static var developmentDatabase: URL {
+  public static var historyDatabase: URL {
     FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("SuzuriDev/history.sqlite")
+      .appendingPathComponent("Suzuri/history.sqlite")
   }
   private func open() {
     guard store == nil, let database else { return }

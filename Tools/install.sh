@@ -1,8 +1,8 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")/.."
-app=.build/SuzuriDev.app
-dest="$HOME/Library/Input Methods/SuzuriDev.app"
+app=.build/Suzuri.app
+dest="$HOME/Library/Input Methods/Suzuri.app"
 Tools/check-app.sh
 if [ -e "$dest" ] || [ -L "$dest" ]; then
   echo "Refusing to replace an existing installation" >&2
