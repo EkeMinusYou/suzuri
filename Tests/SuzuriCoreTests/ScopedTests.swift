@@ -98,6 +98,7 @@ func allReferenceRulesWorkInPlainInput() throws {
     let job = try #require(e.request)
     let response = converter.predict(job) { _, _ in output }
     #expect(response.choices.first?.surface == expected)
+    #expect(response.choices.contains { $0.surface == output })
     #expect(!response.choices.contains { $0.surface.contains("ρ") })
     #expect(!converter.predict(job).choices.contains { $0.surface.contains("ρ") })
   }

@@ -159,13 +159,16 @@ public struct Converter: Sendable {
       let bareCommand = ["cd", "cp"].contains(String(job.raw)) && job.context.isEmpty
       let output = model(reading, String((job.context + preferred.surface).suffix(40)))
       var best: [Piece]
+      var latinAlternative: String?
       if bareCommand {
         best = pending
       } else if let output, output.contains(where: { $0.isASCII && $0.isLetter }),
-        !output.contains(where: { $0.isNewline }), output.count <= reading.count * 3 + 2,
-        pending.count <= 32
+        !output.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+        output.count <= reading.count * 3 + 2
       {
-        best = align(output, to: pending) ?? options.first ?? pending
+        latinAlternative = output
+        let localized = pending.count <= 32 ? align(output, to: pending) : nil
+        best = localized ?? options.first ?? pending
       } else if let output, !output.isEmpty, output.count <= reading.count * 3 + 2,
         !output.contains(where: { $0.isNewline || $0.isASCII })
       {
@@ -183,6 +186,9 @@ public struct Converter: Sendable {
       }
       alternatives = alternatives.map { $0 + best }
       if original != best { alternatives.append(preferred + original) }
+      if let latinAlternative, latinAlternative != best.surface {
+        alternatives.append(preferred + pending.merged(latinAlternative))
+      }
       if bareCommand, let output, !output.isEmpty { alternatives.append(pending.merged(output)) }
       for i in best.indices where best[i].text != best[i].reading {
         for word in (words[best[i].reading] ?? []).prefix(3)
