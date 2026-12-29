@@ -90,29 +90,43 @@ public struct InputBridge {
   }
 }
 
-/// Reject results if the client has ended or moved its marked range while the model ran.
+/// Only a previously observed mark may be treated as ended. Some clients never
+/// report ranges. They can still accept synchronous input and explicit commits.
+@MainActor
+public struct DraftOwner {
+  public enum Status { case current, outside, ended, unavailable }
+  private let client: ObjectIdentifier
+  private let range: NSRange
+  public init(_ input: IMKTextInput) {
+    client = ObjectIdentifier(input as AnyObject)
+    range = input.markedRange()
+  }
+  public func status(in input: IMKTextInput) -> Status {
+    guard ObjectIdentifier(input as AnyObject) == client else { return .ended }
+    guard range.location != NSNotFound, range.length > 0 else { return .unavailable }
+    guard input.markedRange() == range else { return .ended }
+    let selection = input.selectedRange()
+    guard selection.location != NSNotFound else { return .unavailable }
+    guard selection.location >= range.location,
+      selection.location - range.location <= range.length,
+      selection.length <= range.length - (selection.location - range.location)
+    else { return .outside }
+    return .current
+  }
+}
+
 @MainActor
 public struct PendingUpdate {
   private let request: Request
-  private let client: ObjectIdentifier
-  private let range: NSRange
-  public init(request: Request, input: IMKTextInput) {
+  private let owner: DraftOwner
+  public init(request: Request, owner: DraftOwner) {
     self.request = request
-    client = ObjectIdentifier(input as AnyObject)
-    range = input.markedRange()
+    self.owner = owner
   }
   public func prepare(_ response: Response, editor: inout Editor, to input: IMKTextInput)
     -> InputBridge?
   {
-    guard ObjectIdentifier(input as AnyObject) == client,
-      editor.isCurrent(request),
-      range.location != NSNotFound, range.length > 0, input.markedRange() == range
-    else { return nil }
-    let selection = input.selectedRange()
-    guard selection.location >= range.location, selection.location != NSNotFound,
-      selection.location - range.location <= range.length,
-      selection.length <= range.length - (selection.location - range.location)
-    else { return nil }
+    guard editor.isCurrent(request), owner.status(in: input) == .current else { return nil }
     editor.receive(response, for: request)
     return InputBridge.prepare([], editor: &editor, to: input)
   }

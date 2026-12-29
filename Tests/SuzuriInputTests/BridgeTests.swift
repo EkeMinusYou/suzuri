@@ -121,7 +121,7 @@ private struct Harness {
   var h = try Harness()
   h.type("kyp")
   let job = try #require(h.editor.request)
-  let pending = PendingUpdate(request: job, input: h.doc)
+  let pending = PendingUpdate(request: job, owner: DraftOwner(h.doc))
   let result = Response([job.pieces.merged("今日")])
   let old = h.doc.marked
   h.doc.marked = missing
@@ -173,4 +173,20 @@ private struct Harness {
   let command = h.key("v", flags: .command)
   let function = h.key("\u{f704}", code: 122)
   #expect(!shortcut && !command && !function && h.doc.calls == calls)
+}
+
+@MainActor @Test func draftOwnership() throws {
+  var h = try Harness()
+  let unavailable = DraftOwner(h.doc)
+  #expect(unavailable.status(in: h.doc) == .unavailable)
+  h.type("kyp")
+  let owner = DraftOwner(h.doc)
+  #expect(owner.status(in: h.doc) == .current)
+  h.doc.selection = NSRange(location: 1, length: 3)
+  #expect(owner.status(in: h.doc) == .outside)
+  let other = Document()
+  other.marked = h.doc.marked
+  #expect(owner.status(in: other) == .ended)
+  h.doc.marked = missing
+  #expect(owner.status(in: h.doc) == .ended)
 }

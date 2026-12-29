@@ -57,6 +57,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
   private var work: Task<Void, Never>?
   private var pendingSave: Task<Void, Never>?
   private var focused = false
+  private var owner: DraftOwner?
   private lazy var preview = Preview()
   private var loader = SettingsLoader(
     folder: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
@@ -99,8 +100,9 @@ final class Controller: IMKInputController, @unchecked Sendable {
     save(effects)
     let handled = delivery.send(editor)
     preview.show(editor, input, error: error)
-    if handled, let request = editor.request, let current = client() {
-      let pending = PendingUpdate(request: request, input: current)
+    owner = editor.active ? DraftOwner(input) : nil
+    if handled, let request = editor.request, let owner {
+      let pending = PendingUpdate(request: request, owner: owner)
       let config = settings
       work = Task { [weak self] in
         do { try await Task.sleep(for: .milliseconds(24)) } catch { return }
@@ -110,6 +112,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
           return
         }
         _ = update.send(self.editor)
+        self.owner = DraftOwner(target)
         self.preview.show(self.editor, target, error: self.error)
       }
     }
@@ -122,14 +125,13 @@ final class Controller: IMKInputController, @unchecked Sendable {
       guard let input = source as? IMKTextInput, let event = keyEvent, event.type == .keyDown else {
         return false
       }
-      if editor.active {
-        let marked = input.markedRange()
-        let selection = input.selectedRange()
-        if marked.location != NSNotFound, selection.location != NSNotFound,
-          selection.location < marked.location || selection.location > NSMaxRange(marked)
-        {
+      if let owner {
+        switch owner.status(in: input) {
+        case .ended: abandon()
+        case .outside:
           let events = editor.commit()
           _ = update(input, events)
+        case .current, .unavailable: break
         }
       }
       if !editor.active && !editor.abbrev { refresh(input) }
@@ -143,10 +145,22 @@ final class Controller: IMKInputController, @unchecked Sendable {
       return update(input, actions, prior: prior)
     }
   }
+  // The host has already disposed of the marked range. Inserting again could
+  // duplicate text or transfer it into a different document.
+  private func abandon() {
+    work?.cancel()
+    owner = nil
+    editor = Editor(rules: settings.rules, app: editor.app, direct: editor.direct)
+    preview.window.orderOut(nil)
+  }
   override func commitComposition(_ sender: Any!) {
     nonisolated(unsafe) let source = sender
     MainActor.assumeIsolated {
       guard let target = (source as? IMKTextInput) ?? client() else { return }
+      if owner?.status(in: target) == .ended {
+        abandon()
+        return
+      }
       let effects = editor.commit()
       _ = update(target, effects)
     }
@@ -155,13 +169,13 @@ final class Controller: IMKInputController, @unchecked Sendable {
     nonisolated(unsafe) let source = sender
     MainActor.assumeIsolated {
       work?.cancel()
-      let effects = editor.blur()
-      save(effects)
-      if let target = (source as? IMKTextInput) ?? client() {
+      if let target = (source as? IMKTextInput) ?? client(), owner?.status(in: target) != .ended {
+        let effects = editor.blur()
+        save(effects)
         let delivery = InputBridge.prepare(effects, editor: &editor, to: target)
         _ = delivery?.send(editor)
       }
-      preview.window.orderOut(nil)
+      abandon()
       focused = false
     }
     super.deactivateServer(sender)
