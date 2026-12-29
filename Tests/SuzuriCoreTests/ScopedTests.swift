@@ -80,3 +80,29 @@ func allReferenceRulesWorkInPlainInput() throws {
   }
   #expect(text == "ハ")
 }
+
+@Test func loanwordsStayInKanaAndSymbolLookupsStayWhole() throws {
+  let rules = try Rules("ku,く\nro,ろ\n-,ー\nmf,む\nde,で\nhi,ひ\nra,ら")
+  var converter = Converter()
+  converter.words["ろー"] = ["ρ", "Ρ"]
+  converter.words["ひらく"] = ["開く"]
+  for (keys, output, expected) in [
+    ("kuro-mf", "Chrome", "クローム"),
+    ("kuro-mfdehiraku", "Chromeで開く", "クロームで開く"),
+    ("すらっく", "Slack", "スラック"),
+    ("ぐーぐる", "Google", "グーグル"),
+    ("じーめーる", "Gメール", "ジーメール"),
+  ] {
+    var e = Editor(rules: rules)
+    e.feed(":" + keys)
+    let job = try #require(e.request)
+    let response = converter.predict(job) { _, _ in output }
+    #expect(response.choices.first?.surface == expected)
+    #expect(!response.choices.contains { $0.surface.contains("ρ") })
+    #expect(!converter.predict(job).choices.contains { $0.surface.contains("ρ") })
+  }
+  var symbol = Editor(rules: rules)
+  symbol.feed(":ro-")
+  let job = try #require(symbol.request)
+  #expect(converter.predict(job).choices.contains { $0.surface == "ρ" })
+}

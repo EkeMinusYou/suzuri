@@ -76,6 +76,14 @@ public struct Converter: Sendable {
             paths[j + 1].append((path + src, score))
           }
           for (rank, value) in options.prefix(5).enumerated() {
+            // A symbol lookup such as ろー → ρ must cover the full reading.
+            if i != 0 || j + 1 != parts.count,
+              value.unicodeScalars.contains(where: {
+                (0x0370...0x03ff).contains($0.value) || (0x0400...0x04ff).contains($0.value)
+              })
+            {
+              continue
+            }
             paths[j + 1].append((path + src.merged(value), score + key.count * 6 - 5 - rank))
           }
         }
@@ -86,14 +94,27 @@ public struct Converter: Sendable {
 
   private func align(_ output: String, to parts: [Piece]) -> [Piece]? {
     let chars = Array(output)
+    let hasLatin = chars.contains { $0.isASCII && $0.isLetter }
     var paths = [0: [0: [Piece]()]]
     for i in parts.indices {
       guard let starts = paths.removeValue(forKey: i) else { continue }
       var key = ""
       for j in i..<min(parts.count, i + 16) {
         key += parts[j].reading
-        let values = [key] + (words[key] ?? [])
+        var values = [key] + (words[key] ?? [])
+        if hasLatin {
+          values.append(key.applyingTransform(.hiraganaToKatakana, reverse: false) ?? key)
+        }
         for (offset, path) in starts {
+          // Align a model-generated Latin run to the source kana. Preserve
+          // surrounding Japanese and leave explicit Abbrev spans untouched.
+          if hasLatin, offset < chars.count, chars[offset].isASCII, chars[offset].isLetter {
+            let run = chars[offset...].prefix { $0.isASCII && !$0.isWhitespace }
+            let end = offset + run.count
+            if paths[j + 1]?[end] == nil {
+              paths[j + 1, default: [:]][end] = path + Array(parts[i...j]).merged(values.last!)
+            }
+          }
           for value in values where chars[offset...].starts(with: value) {
             let end = offset + value.count
             if let other = paths[j + 1]?[end], other.count <= path.count + 1 { continue }
@@ -140,7 +161,11 @@ public struct Converter: Sendable {
       var best: [Piece]
       if bareCommand {
         best = pending
-
+      } else if let output, output.contains(where: { $0.isASCII && $0.isLetter }),
+        !output.contains(where: { $0.isNewline }), output.count <= reading.count * 3 + 2,
+        pending.count <= 32
+      {
+        best = align(output, to: pending) ?? options.first ?? pending
       } else if let output, !output.isEmpty, output.count <= reading.count * 3 + 2,
         !output.contains(where: { $0.isNewline || $0.isASCII })
       {
