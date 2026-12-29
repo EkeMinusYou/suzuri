@@ -15,7 +15,7 @@ let package = Package(
     .target(name: "SuzuriInput", dependencies: ["SuzuriCore"]),
     .testTarget(name: "SuzuriInputTests", dependencies: ["SuzuriInput", "SuzuriCore"]),
     .executableTarget(
-      name: "SuzuriIME", dependencies: ["SuzuriCore", "SuzuriInput", "SuzuriHistory"]),
+      name: "SuzuriIME", dependencies: ["SuzuriCore", "SuzuriInput", "SuzuriHistory", "SuzuriZenz"]),
     .executableTarget(name: "suzuri", dependencies: ["SuzuriCore", "SuzuriZenz", "SuzuriHistory"]),
     .testTarget(
       name: "SuzuriCoreTests", dependencies: ["SuzuriCore", "SuzuriZenz", "SuzuriHistory"]),

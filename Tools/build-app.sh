@@ -1,8 +1,17 @@
 #!/bin/bash
-set -eu
+set -euo pipefail
 cd "$(dirname "$0")/.."
 nice -n 10 swift build -c release -j 2 --product SuzuriIME
-root=.build/SuzuriDev.app
+stage=$(mktemp -d .build/bundle.XXXXXXXX)
+dest=.build/SuzuriDev.app
+cleanup() {
+  if [ -d "$stage/old.app" ] && [ ! -e "$dest" ]; then
+    mv "$stage/old.app" "$dest" || return 1
+  fi
+  rm -rf "$stage"
+}
+trap cleanup EXIT
+root="$stage/SuzuriDev.app"
 mkdir -p "$root/Contents/MacOS" "$root/Contents/Resources"
 cp .build/release/SuzuriIME "$root/Contents/MacOS/"
 cp Resources/Info.plist "$root/Contents/"
@@ -10,20 +19,33 @@ plutil -lint "$root/Contents/Info.plist"
 if [ -n "${SUZURI_MODEL:-}" ]; then
   cp "$SUZURI_MODEL" "$root/Contents/Resources/model.gguf"
   cp docs/inference.md "$root/Contents/Resources/"
-else
-  rm -f "$root/Contents/Resources/model.gguf"
 fi
 resources="$root/Contents/Resources"
 if [ -n "${SUZURI_TERMS:-}" ]; then
   cp "$SUZURI_TERMS" "$resources/terms.sqlite"
   cp .build/SKK-JISYO.L .build/COPYING Tools/index-skk.py "$resources/"
-else
-  rm -f "$resources"/{terms.sqlite,SKK-JISYO.L,COPYING,index-skk.py}
 fi
 if [ -n "${SUZURI_RULES:-}" ]; then
   cp -L "$SUZURI_RULES" "$resources/kana-rule.conf"
-else
-  rm -f "$resources/kana-rule.conf"
 fi
+# Relocate the build-time Homebrew dependency before signing the outer bundle.
+binary="$root/Contents/MacOS/SuzuriIME"
+dependency=$(otool -L "$binary" | awk '/\/libzstd[.0-9]*dylib / {print $1}')
+if [ -z "$dependency" ]; then
+  echo "Expected a dynamic libzstd dependency" >&2
+  exit 1
+fi
+mkdir -p "$root/Contents/Frameworks"
+library="$root/Contents/Frameworks/libzstd.1.dylib"
+cp -L "$(pkg-config --variable=libdir libzstd)/libzstd.1.dylib" "$library"
+cp "$(pkg-config --variable=prefix libzstd)/LICENSE" "$resources/Zstd-LICENSE"
+chmod u+w "$library"
+install_name_tool -id @rpath/libzstd.1.dylib "$library"
+install_name_tool -change "$dependency" @executable_path/../Frameworks/libzstd.1.dylib "$binary"
+codesign --force --sign - "$library"
 codesign --force --sign - "$root"
-codesign --verify --strict "$root"
+Tools/check-app.sh "$root"
+if [ -e "$dest" ]; then
+  mv "$dest" "$stage/old.app"
+fi
+mv "$root" "$dest"

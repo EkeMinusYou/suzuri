@@ -168,6 +168,18 @@ final class Controller: IMKInputController, @unchecked Sendable {
   }
 }
 
+// This path must finish before the AppKit run loop or the IMK server starts.
+if CommandLine.arguments.dropFirst().first == "--self-check" {
+  do {
+    try PackageCheck.run(bundle: .main)
+    print("Offline package check passed")
+    exit(0)
+  } catch {
+    FileHandle.standardError.write(Data("Package check failed: \(error)\n".utf8))
+    exit(1)
+  }
+}
+
 let app = NSApplication.shared
 guard let id = Bundle.main.bundleIdentifier,
   let name = Bundle.main.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String
