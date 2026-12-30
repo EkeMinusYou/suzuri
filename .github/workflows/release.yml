@@ -22,7 +22,7 @@ jobs:
   build:
     if: ${{ !inputs.tap_only }}
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       TAG: ${{ inputs.version || github.ref_name }}
@@ -37,10 +37,18 @@ jobs:
           pkg-config --modversion libzstd
       - name: Test and package the offline input method
         run: Tools/release.sh "$TAG"
+      - name: Sign, notarize, staple and verify the release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: Tools/notarize.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: suzuri-${{ github.sha }}-${{ github.run_attempt }}
-          path: .build/dist/*
+          path: .build/${{ github.event_name == 'push' && 'notarized' || 'dist' }}/*
           if-no-files-found: error
           retention-days: 7
 
@@ -65,7 +73,7 @@ jobs:
           name="Suzuri-${TAG#v}-arm64.zip"
           sha256sum --check "$name.sha256"
           gh release create "$TAG" --verify-tag --draft --title "Suzuri ${TAG#v}" \
-            --notes 'Apple Silicon · macOS 26+. Ad-hoc signed, not notarized. See README for Homebrew installation and kana rules.' \
+            --notes 'Apple Silicon · macOS 26+. Developer ID signed and notarized by Apple. See README for Homebrew installation and kana rules.' \
             "$name" "$name.sha256"
           gh release edit "$TAG" --draft=false --latest
 
@@ -102,6 +110,10 @@ jobs:
           if brew help trust >/dev/null 2>&1; then brew trust --cask EkeMinusYou/suzuri/suzuri; fi
           mkdir -p "$RUNNER_TEMP/Input Methods"
           brew install --cask --input-methoddir="$RUNNER_TEMP/Input Methods" EkeMinusYou/suzuri/suzuri
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            xcrun stapler validate "$RUNNER_TEMP/Input Methods/Suzuri.app"
+            spctl --assess --type execute "$RUNNER_TEMP/Input Methods/Suzuri.app"
+          fi
           Tools/check-app.sh "$RUNNER_TEMP/Input Methods/Suzuri.app"
       - name: Publish the tested Cask
         run: git -C tap push origin HEAD:main

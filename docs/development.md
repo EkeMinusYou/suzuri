@@ -40,3 +40,18 @@ Tools/check-app.sh
 ## 配布
 
 [Release](../.github/workflows/release.yml) は `v0.1.0` 形式のタグの push で起動する。検証済み ZIP と SHA-256 を GitHub Releases に配置し、実際のアセットを Homebrew でテストしてから Tap を更新する。Tap への書き込みには専用の Deploy Key を Actions Secret `TAP_DEPLOY_KEY` として使用する。手動実行は既定で検証のみ。`tap_only` を選ぶと main から最新リリースの Cask 更新だけを再実行できる。
+
+### Developer ID 署名と Apple 公証
+
+タグを push する前に、Suzuri リポジトリの Actions Secrets に以下を設定する。値をソースコードや Actions のログに出力しない。
+
+| Secret | 用途 |
+| --- | --- |
+| `MACOS_SIGN_P12` | Developer ID Application 証明書と秘密鍵を格納した、パスワード付き PKCS#12 ファイルの Base64 |
+| `MACOS_SIGN_PASSWORD` | PKCS#12 のパスワード |
+| `APPLE_ID` | 公証を申請する Apple Account |
+| `APPLE_APP_SPECIFIC_PASSWORD` | 公証用のアプリ用パスワード |
+
+[署名処理](../Tools/sign-app.sh) は libzstd、辞書ツール、設定アプリ、IME の順に Hardened Runtime とタイムスタンプを指定して署名する。[公証処理](../Tools/notarize.sh) は GitHub ホストの一時キーチェーンに証明書を読み込み、証明書から Team ID を取得する。Apple の応答が `Accepted` であることを確認してチケットをアプリに添付し、改めて配布用 ZIP を作成する。展開後のチケット、Gatekeeper、パッケージの検査が成功した ZIP のみを GitHub Releases にアップロードする。
+
+手動の検証ビルドはアドホック署名のまま終了し、署名用の Secrets にアクセスしない。既存の v0.1.0 はアドホック署名で配布されたため、新しい手順での公開には新しいバージョンタグを使う。
