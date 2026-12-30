@@ -21,7 +21,7 @@ public struct Settings: Sendable {
     "shift-f8": .japanese, "shift-f10": .direct, "ctrl-/": .reconvert, "ctrl-shift-r": .undo,
     "selecting.x": .previous, "selecting.shift-x": .unregister,
     "composing.tab": .complete, "composing.shift-tab": .previousCompletion,
-    "/": .abbrev, "shift-2": .kana, "shift-@": .kana, "@": .kana, "shift-l": .wide,
+    "/": .abbrev, "@": .kana, "shift-l": .wide,
   ]
   public init(rules: Rules) { self.rules = rules }
   public init(folder: URL, app: String) throws {
@@ -124,9 +124,17 @@ extension Editor {
       direct
       ? "direct" : selecting ? "selecting" : abbrev ? "abbrev" : active ? "composing" : "idle"
     let specific = state + "." + name
-    let action =
-      settings.disabled.contains(specific)
-      ? nil : settings.bindings[specific] ?? settings.bindings[name]
+    // Resolve explicit physical bindings first. Shifted punctuation depends on the layout.
+    func binding(_ key: String) -> Action? {
+      let scoped = state + "." + key
+      if settings.disabled.contains(scoped) { return nil }
+      if let action = settings.bindings[scoped] ?? settings.bindings[key] { return action }
+      if !settings.disabled.contains(key), character == "@", key.hasPrefix("shift-") {
+        return binding("@")
+      }
+      return nil
+    }
+    let action = binding(name)
     if confirmingRemoval {
       return confirmRemoval(action, character: character, lookup: lookup)
     }

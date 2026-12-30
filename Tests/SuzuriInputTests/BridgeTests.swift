@@ -596,3 +596,15 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   h.editor.receive(Response([retry.pieces.merged("葉")]), for: retry)
   #expect(h.editor.presentation.text == "[登録：は]")
 }
+
+@MainActor @Test func shiftedPunctuationUsesTheProducedCharacter() throws {
+  for (base, output) in [("2", "\""), ("@", "`")] {
+    var h = try Harness()
+    let key = try #require(InputKey(code: 19, flags: .shift, characters: output, unmodified: base))
+    let effects = h.editor.key(key.name, character: key.character, settings: h.settings)
+    let delivery = try #require(InputBridge.prepare(effects, editor: &h.editor, to: h.doc))
+    #expect(delivery.send(h.editor))
+    h.type("ha")
+    #expect(h.doc.body.string == output + "は")
+  }
+}
