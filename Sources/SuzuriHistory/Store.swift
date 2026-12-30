@@ -97,6 +97,12 @@ public final class Store {
         day INTEGER, layout TEXT, converting INTEGER, kind TEXT, symbols TEXT, bucket INTEGER, n INTEGER,
         PRIMARY KEY(day,layout,converting,kind,symbols,bucket)) WITHOUT ROWID
       """)
+    try run(
+      """
+      CREATE TABLE IF NOT EXISTS ranking_examples(event TEXT PRIMARY KEY,reading TEXT,app TEXT,
+        context TEXT,chosen TEXT,rejected TEXT,strength INTEGER,day INTEGER)
+      """)
+    try run("CREATE INDEX IF NOT EXISTS by_reading ON ranking_examples(reading)")
     try setupDictionaries()
     generation = try epoch()
   }
@@ -156,7 +162,7 @@ public final class Store {
         [pair[0], delta.app, pair[1], String(sign * delta.amount)])
     }
   }
-  public func record(_ event: Commit, enabled: Bool = true) throws {
+  public func record(_ event: Commit, enabled: Bool = true, now: Date = Date()) throws {
     guard enabled, !event.parts.isEmpty, !event.parts.contains(where: \.transient) else { return }
     var groups = [event.parts]
     if event.parts.count > 1 { groups += event.parts.map { [$0] } }
@@ -182,6 +188,7 @@ public final class Store {
       guard try generation == epoch() else { return }
       try run("INSERT INTO events VALUES(?,?)", [event.id.uuidString], blob: block)
       try apply(delta, 1)
+      try recordPreference(event, now: now)
       if event.manual {
         for key in keys {
           try run(
@@ -206,6 +213,7 @@ public final class Store {
       }
       if let delta {
         try apply(delta, -1)
+        try run("DELETE FROM ranking_examples WHERE event=?", [id.uuidString])
         try run("DELETE FROM selections WHERE event=?", [id.uuidString])
         try run("DELETE FROM scores WHERE score<=0")
         try run("DELETE FROM events WHERE id=?", [id.uuidString])
@@ -216,6 +224,7 @@ public final class Store {
     let next = UUID().uuidString
     try transaction {
       try clearTyping()
+      try run("DELETE FROM ranking_examples")
       try run("DELETE FROM scores")
       try run("DELETE FROM events")
       try run("DELETE FROM selections")

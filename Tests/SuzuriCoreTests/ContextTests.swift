@@ -131,9 +131,61 @@ func modelRanksExternalDictionaryButRespectsPersonalAndLearnedMatches() async th
   guard case .commit(let entry) = manual.commit().first else { throw Failure.corrupt }
   try db.record(entry)
   let learned = await pipe.predict(job, settings: settings)
-  #expect(learned.choices.first?.surface == "京" && learned.priorityMatch)
+  #expect(learned.choices.first?.surface == result.choices.first?.surface)
+  #expect(learned.choices.contains { $0.surface == "京" })
   try db.register("きょう", word: "Kyo")
   let personal = await pipe.predict(job, settings: settings)
   #expect(personal.choices.first?.surface == "Kyo" && personal.priorityMatch)
   #expect(personal.choices.contains { $0.surface == "京" })
+}
+
+@Test func preferenceEvidenceIsScopedDecayedBoundedAndReversible() throws {
+  let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: url) }
+  let db = try Store(url: url)
+  let now = Date(timeIntervalSince1970: 1_800_000_000)
+  var e = try phrase("食事の", "はし")
+  let job = try #require(e.request)
+  e.receive(Response([job.pieces.merged("橋"), job.pieces.merged("箸")]), for: job)
+  _ = e.act(.space)
+  _ = e.act(.next)
+  guard case .commit(let event) = e.commit().first else { throw Failure.corrupt }
+  #expect(event.rejected == "橋")
+  try db.record(event, now: now)
+  func lookup(_ days: Int = 0, app: String = "test", context: String? = nil) throws
+    -> PreferenceModel
+  {
+    try db.preference(
+      "はし", app: app, context: context ?? event.contextID,
+      now: now.addingTimeInterval(86400 * Double(days)))
+  }
+  let learned = try lookup()
+  #expect(learned.corrections["箸", default: 0] > 0)
+  #expect(learned.corrections["橋", default: 0] < 0)
+  #expect(try lookup(60).corrections["箸", default: 0] < learned.corrections["箸", default: 0])
+  #expect(
+    try lookup(app: "other", context: "").corrections["箸", default: 0]
+      < learned.corrections["箸", default: 0])
+  #expect(try lookup(181).candidates.isEmpty)
+  var converter = Converter()
+  converter.corrections = learned.corrections
+  let ranked = converter.predict(
+    job, score: { _, _, _ in ["橋": -1, "箸": -1.1] }, model: { _, _ in "橋" })
+  #expect(ranked.modelLeader == "橋" && ranked.choices.first?.surface == "箸")
+  let confident = converter.predict(
+    job, score: { _, _, _ in ["橋": -1, "箸": -20] }, model: { _, _ in "橋" })
+  #expect(confident.choices.first?.surface == "橋")
+  try db.undo(event.id)
+  #expect(try lookup().corrections.isEmpty)
+  try db.record(event, now: now)
+  try db.reset()
+  #expect(try lookup().candidates.isEmpty)
+}
+
+@Test func passiveFeedbackNeedsEvidenceAndCannotGrowWithoutBound() {
+  let sample = PreferenceModel.Example(
+    chosen: "京", rejected: "", strength: 1, age: 0, sameApp: true, sameContext: true)
+  #expect(PreferenceModel([sample, sample]).corrections.isEmpty)
+  let many = PreferenceModel(Array(repeating: sample, count: 128))
+  #expect(many.corrections["京", default: 0] <= 1.5)
 }

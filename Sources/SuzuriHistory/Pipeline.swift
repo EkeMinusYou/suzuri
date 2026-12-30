@@ -75,9 +75,16 @@ public actor Pipeline {
       converter.words[okuri.key] = dictionaries.lexicon?.find(okuri.key) ?? []
     }
     let scope = job.contextID
+    let adaptive = decoder != nil && job.okuri == nil && !job.pieces.contains(where: \.fixed)
     let learned =
-      (try? store?.variants(reading, app: job.app, contextID: scope, includeSources: decoder == nil))
-      ?? []
+      adaptive
+      ? ((try? store?.personal(reading)) ?? [])
+      : ((try? store?.variants(
+        reading, app: job.app, contextID: scope, includeSources: decoder == nil)) ?? [])
+    let ranking =
+      adaptive && settings.learning
+      ? (try? store?.preference(reading, app: job.app, context: scope)) ?? PreferenceModel()
+      : PreferenceModel()
     if let store {
       let chars = Array(reading.suffix(64))
       var queries = Set([reading])
@@ -95,6 +102,7 @@ public actor Pipeline {
           converter.preferences = $0
         }) ?? [:]
       if decoder == nil { converter.preferences = matches }
+      if adaptive { converter.preferences[reading] = learned.map { $0.words.joined() } }
       for (key, options) in matches {
         converter.words[key] = options + (converter.words[key] ?? [])
       }
@@ -111,6 +119,8 @@ public actor Pipeline {
       return result
     }
     clauses.begin(job.session)
+    converter.corrections = ranking.corrections
+    converter.historyCandidates = Array(ranking.candidates.prefix(4))
     var scored = 0
     var scoredCandidates = 0
     var usedModel = false
@@ -183,7 +193,9 @@ public actor Pipeline {
     result.usedModel = usedModel || scoredCandidates > 0
     result.cacheHits = clauses.hits
     result.scoredCandidates = scoredCandidates
-    result.priorityMatch = learned.contains { $0.words.joined() == result.choices.first?.surface }
+    result.priorityMatch =
+      result.priorityMatch
+      || learned.contains { $0.words.joined() == result.choices.first?.surface }
     result.elapsedMS = (ProcessInfo.processInfo.systemUptime - start) * 1000
     return result
   }

@@ -40,6 +40,8 @@ public struct Variant: Codable, Sendable, Equatable {
 }
 
 public struct Converter: Sendable {
+  package var corrections = [String: Float]()
+  package var historyCandidates = [String]()
   public var preferences = [String: [String]]()
   public var words: [String: [String]] = [
     "きょう": ["今日", "京"], "あめ": ["雨", "飴"], "きょうは": ["今日は"], "あした": ["明日"], "はれ": ["晴れ"],
@@ -185,6 +187,9 @@ public struct Converter: Sendable {
       var seen = Set<String>()
       return Response(values.filter { seen.insert($0).inserted }.map { parts.merged($0) })
     }
+    var modelLeader = ""
+    var dictionaryLeader = ""
+    var personalizedWinner = false
     var preferred = [Piece]()
     var alternatives = [[Piece]]()
     var pending = [Piece]()
@@ -221,6 +226,11 @@ public struct Converter: Sendable {
         }
       }
       var proposals = [original]
+      if reading == job.reading {
+        for word in historyCandidates where word != original.surface {
+          proposals.append(align(word, to: pending) ?? pending.merged(word))
+        }
+      }
       if let latinAlternative { proposals.append(pending.merged(latinAlternative)) }
       // A preferred spelling for a fragment does not validate the surrounding segmentation.
       if personalized.surface != original.surface { proposals.append(personalized) }
@@ -264,6 +274,21 @@ public struct Converter: Sendable {
       proposals.sort {
         scores[$0.surface, default: -.infinity] > scores[$1.surface, default: -.infinity]
       }
+      let unadjusted = proposals[0].surface
+      modelLeader += unadjusted
+      dictionaryLeader += options.first?.surface ?? reading
+      if reading == job.reading && !corrections.isEmpty {
+        // Never promote a spelling without a comparable model likelihood.
+        for (word, adjustment) in corrections {
+          if let value = scores[word], value.isFinite && value > -.greatestFiniteMagnitude {
+            scores[word] = value + adjustment
+          }
+        }
+        proposals.sort {
+          scores[$0.surface, default: -.infinity] > scores[$1.surface, default: -.infinity]
+        }
+        personalizedWinner = proposals[0].surface != unadjusted
+      }
       if reading == job.reading, let exact = preferences[reading]?.first, !exact.isEmpty {
         best = proposals.first { $0.surface == exact } ?? pending.merged(exact)
       } else {
@@ -288,6 +313,8 @@ public struct Converter: Sendable {
       } else {
         flush()
         preferred.append(p)
+        modelLeader += p.text
+        dictionaryLeader += p.text
         for i in alternatives.indices { alternatives[i].append(p) }
       }
     }
@@ -306,6 +333,9 @@ public struct Converter: Sendable {
       ranked.append(candidate)
     }
     var response = Response(ranked + [preferred] + alternatives + [parts])
+    response.modelLeader = modelLeader
+    response.dictionaryLeader = dictionaryLeader
+    response.priorityMatch = personalizedWinner
     response.exceptions = exceptions
     response.dictionary = words
     return response
