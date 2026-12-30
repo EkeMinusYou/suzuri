@@ -387,6 +387,7 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
     work.deliver = { continuation.resume(returning: $0) }
     work.requestMenu(timeout: .milliseconds(5))
   }
+  #expect(response.zenz == .timeout)
   h.editor.receive(response, for: job)
   h.editor.receive(Response([job.pieces.merged("京")]), for: job)
   #expect(h.editor.candidates == fallback && h.editor.request == nil)
@@ -649,7 +650,7 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
     preview: {
       var r = Response([job.pieces.merged("京")])
       r.previewOnly = true
-      r.usedModel = true
+      r.zenz = .used
       return r
     }
   ) {

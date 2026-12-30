@@ -98,19 +98,19 @@ struct ActivityView: View {
     line(
       "第一候補 / 別候補",
       ratio(data.count("first"), ranks) + " / " + ratio(ranks - data.count("first"), ranks))
-    line(
-      "Zenz 未使用 / 暫定表示",
-      ratio(data.count("fallback"), menus) + " / " + ratio(data.count("provisional"), menus))
     line("Zenz 評価首位 / 辞書首位と一致", "\(data.count("modelHit")) 回 / \(data.count("dictionaryHit")) 回")
     line("個人化した候補を採用 / 元の首位に変更", "\(data.count("learnedHit")) 回 / \(data.count("learnedMiss")) 回")
     forTime("wait", "候補待ち")
     Divider()
-    Text("日別の第一候補採用率と Zenz 未使用率").font(.headline)
+    zenzQuality
+    Divider()
+    Text("日別の第一候補採用率と確定までの Zenz 使用率").font(.headline)
     ForEach(data.days.keys.sorted(), id: \.self) { delta in
       let d = data.days[delta] ?? [:]
       line(
         delta == 0 ? "今日" : "\(delta)日前",
-        ratio(d["first"] ?? 0, d["rank"] ?? 0) + " / " + ratio(d["fallback"] ?? 0, d["menu"] ?? 0))
+        ratio(d["first"] ?? 0, d["rank"] ?? 0) + " / "
+          + ratio(d[ZenzOutcome.used.finalKey] ?? 0, d["zenzMenus"] ?? 0))
     }
     Text("候補変更・文節修正のあった読み（4かなまで）").font(.headline)
     ForEach(
@@ -121,6 +121,35 @@ struct ActivityView: View {
       line(k, "別候補 \(v.changes) / \(v.total) 回  ·  伸縮 \(v.boundaries) 回")
     }
     Text("順位は文全体を選択した場合のみ。採用率は正解率とは異なります。").font(.caption)
+  }
+  private func outcomeLabel(_ outcome: ZenzOutcome) -> String {
+    switch outcome {
+    case .used: "Zenz を使用"
+    case .notApplicable: "推論対象外"
+    case .unavailable: "モデル未準備"
+    case .inferenceFailed: "推論結果なし・エラー"
+    case .timeout: "表示期限までに応答なし"
+    case .earlyCommit: "応答前に確定"
+    }
+  }
+  @ViewBuilder private var zenzQuality: some View {
+    let total = data.count("zenzMenus")
+    let initial = data.count(ZenzOutcome.used.initialKey)
+    let final = data.count(ZenzOutcome.used.finalKey)
+    line("Zenz の利用状況", "対象 \(total) 回").font(.headline)
+    line(
+      "初回表示後に初めて使用 / 暫定表示",
+      "\(data.count("zenzLate")) 回 / \(data.count("zenzProvisional")) 回")
+    line("使用状況と未使用の理由", "初回表示 / 確定まで").foregroundStyle(.secondary)
+    line("使用率", ratio(initial, total) + " / " + ratio(final, total))
+    line("未使用率", ratio(total - initial, total) + " / " + ratio(total - final, total))
+    ForEach(ZenzOutcome.allCases, id: \.self) { outcome in
+      line(
+        outcomeLabel(outcome),
+        "\(data.count(outcome.initialKey)) 回 / \(data.count(outcome.finalKey)) 回")
+    }
+    Text("更新後に候補一覧を要求してキーで確定した変換が対象です。キャッシュを含む Zenz の結果を使った割合で、候補の採用率とは異なります。")
+      .font(.caption).foregroundStyle(.secondary)
   }
   private func forTime(_ key: String, _ title: String) -> some View {
     let v = data.distribution(key)

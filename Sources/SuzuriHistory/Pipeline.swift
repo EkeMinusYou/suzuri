@@ -9,7 +9,8 @@ public actor Pipeline {
   private var store: Store?
   private let database: URL?
   private let weights: URL?
-  private var loaded = false
+  private var retryAfter: ContinuousClock.Instant?
+  private var retrySeconds = 5
   private var imported = ""
   public init(
     weights: URL?, database: URL? = nil, terms: URL? = nil, dictionaryDirectory: URL? = nil
@@ -52,11 +53,21 @@ public actor Pipeline {
       skk: dictionaries.lexicon?.annotation(piece.reading, word: piece.text))
   }
   /// Run on the pipeline actor before the first keystroke, never on the IMK thread.
-  package func prepareConversion() {
-    guard !loaded else { return }
-    loaded = true
-    if let weights { decoder = try? Decoder(url: weights) }
+  @discardableResult
+  package func prepareConversion(now: ContinuousClock.Instant = .now) -> ZenzStatus {
+    if decoder != nil { return .ready }
+    if let retryAfter, now < retryAfter { return .retrying }
     dictionaries.refresh(session: nil)
+    guard let weights else { return .disabled }
+    do {
+      decoder = try Decoder(url: weights)
+      retryAfter = nil
+      return .ready
+    } catch {
+      retryAfter = now.advanced(by: .seconds(retrySeconds))
+      retrySeconds = min(60, retrySeconds * 2)
+      return .retrying
+    }
   }
 
   public func predict(_ job: Request, settings: Settings, preview: Bool = false) -> Response {
@@ -123,7 +134,7 @@ public actor Pipeline {
     converter.historyCandidates = Array(ranking.candidates.prefix(4))
     var scored = 0
     var scoredCandidates = 0
-    var usedModel = false
+    var outcome = ZenzOutcome.notApplicable
     var result = converter.predict(
       job, learned: learned,
       supplemental: { [lexicon = dictionaries.lexicon] kana, context in
@@ -179,10 +190,18 @@ public actor Pipeline {
         return ranking
       },
       model: { [decoder] kana, context in
-        let prediction = clauses.resolve(kana, context: context) {
-          try? decoder?.convert(kana, context: context)
+        guard let decoder else {
+          outcome = .unavailable
+          return nil
         }
-        if prediction != nil { usedModel = true }
+        let prediction = clauses.resolve(kana, context: context) {
+          try? decoder.convert(kana, context: context)
+        }
+        if prediction != nil {
+          outcome = .used
+        } else if outcome != .used {
+          outcome = .inferenceFailed
+        }
         return prediction
       })
     if job.okuri == nil, !job.pieces.contains(where: \.fixed) {
@@ -207,7 +226,7 @@ public actor Pipeline {
       }
     }
     result.previewOnly = preview
-    result.usedModel = usedModel || scoredCandidates > 0
+    result.zenz = scoredCandidates > 0 ? .used : outcome
     result.cacheHits = clauses.hits
     result.scoredCandidates = scoredCandidates
     result.priorityMatch =

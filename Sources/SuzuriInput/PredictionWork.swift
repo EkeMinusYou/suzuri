@@ -80,7 +80,9 @@ package final class PredictionWork {
   }
 
   private func fallback(allowUpdates: Bool) -> Response {
-    var response = quick.withLock { $0 } ?? Response([])
+    let preview = quick.withLock { $0 }
+    var response = preview ?? Response([])
+    if preview == nil { response.zenz = .timeout }
     response.previewOnly = false
     response.provisional = allowUpdates && inference != nil
     if !response.provisional {
@@ -162,7 +164,7 @@ package final class PredictionWork {
     let model = samples.filter(\.model).count
     return [
       "直近の候補表示 \(samples.count) 回（起動後）",
-      "Zenz 使用 \(model) · 未使用 \(samples.count-model)",
+      "初回の Zenz 使用 \(model) · 未使用 \(samples.count-model)",
       "再評価 \(samples.filter(\.ranked).count) · キャッシュ利用 \(samples.filter(\.cached).count)",
       "個人辞書・学習一致 \(samples.filter(\.priority).count) · 暫定表示 \(samples.filter(\.provisional).count)",
       "候補待ち 中央値 / P95   " + times(samples.map(\.wait)),

@@ -208,7 +208,7 @@ extension Store {
       """
       SELECT day,symbols,SUM(n) FROM typing_metrics
       WHERE layout=? AND day<=?\(mode) AND kind='activity'
-        AND symbols IN ('first','rank','boundary','fallback','menu')
+        AND symbols IN ('first','rank','boundary','zenzMenus','\(ZenzOutcome.used.finalKey)')
       GROUP BY day,symbols
       """, [rules.layoutID, String(today)]
     ) { row in

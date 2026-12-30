@@ -69,11 +69,19 @@ public struct Request: Sendable {
     return index == pieces.count
   }
 }
+package enum ZenzOutcome: String, CaseIterable, Sendable {
+  case used, notApplicable, unavailable, inferenceFailed, timeout, earlyCommit
+
+  package var initialKey: String { "zenzInitial." + rawValue }
+  package var finalKey: String { "zenzFinal." + rawValue }
+}
+
 public struct Response: Sendable {
   package var hint: String?
   package var previewOnly = false
   package var provisional = false
-  package var usedModel = false
+  package var zenz = ZenzOutcome.notApplicable
+  package var usedModel: Bool { zenz == .used }
   package var cacheHits = 0
   package var scoredCandidates = 0
   package var elapsedMS = 0.0
@@ -169,6 +177,7 @@ public struct Editor: Sendable {
   var timing: TypingTime?
   var activity = InputActivity()
   var activityPending: Bool { candidateSession?.queuedSteps != nil }
+  var activityNeedsPrediction: Bool { candidateSession?.needsPrediction == true }
   var activityWhole: Bool { menu?.whole == true }
   var activityOkuri: Bool { input.okuriStart != nil }
   mutating func addActivity(_ sample: TypingSample) { samples.append(sample) }
@@ -342,8 +351,8 @@ public struct Editor: Sendable {
     }
     let valid = result.choices.filter(job.accepts)
     if !result.choices.isEmpty && valid.isEmpty && candidateSession == nil { return }
-    if timing != nil && (openingMenu || menu == nil) {
-      activity.prediction(result)
+    if timing != nil && !result.previewOnly {
+      activity.prediction(result, appended: !openingMenu && menu != nil)
     }
     completionHint = result.hint
     if var pending = candidateSession {
@@ -423,6 +432,7 @@ public struct Editor: Sendable {
     generation = PredictionGeneration()
   }
   private mutating func changedInput() {
+    activity.resetPrediction()
     revision += 1
     completionHint = nil
     completion = nil

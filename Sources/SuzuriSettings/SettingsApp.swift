@@ -22,6 +22,7 @@ private struct SettingsApp: App {
 }
 
 private struct PreferencesView: View {
+  @State private var zenz: ZenzStatus?
   @State private var input = InputPreferences()
   @State private var config: InputConfiguration?
   @State private var configError = ""
@@ -33,6 +34,25 @@ private struct PreferencesView: View {
   @State private var loaded = false
   @State private var selection: String?
   private var selected: Int? { sources.firstIndex { $0.id == selection } }
+  private func refreshZenz() {
+    let apps = NSRunningApplication.runningApplications(
+      withBundleIdentifier: "com.ekeminusyou.inputmethod.Suzuri")
+    zenz =
+      apps.lazy.compactMap { app -> ZenzStatus? in
+        guard let launched = app.launchDate else { return nil }
+        return ZenzStatus.read(pid: app.processIdentifier, launched: launched)
+      }.first
+  }
+  @ViewBuilder private var zenzLabel: some View {
+    switch zenz {
+    case .ready: Label("Zenz 読み込み済み", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+    case .loading: Label("Zenz 読み込み中", systemImage: "clock")
+    case .retrying:
+      Label("Zenz 読み込み失敗・自動再試行中", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+    case .disabled: Text("Zenz 無効")
+    case nil: Text("Zenz の稼働状態を確認できません").foregroundStyle(.secondary)
+    }
+  }
   private func refreshInput(discard: Bool = false) {
     do {
       let latest = try InputConfiguration()
@@ -52,6 +72,7 @@ private struct PreferencesView: View {
     VStack(alignment: .leading, spacing: 14) {
       TabView {
         Form {
+          zenzLabel
           Toggle("ライブ変換", isOn: $input.live)
           Toggle("句点後の自動確定", isOn: $input.autoCommit)
           Toggle("英単語の前後に空白", isOn: $input.spacing)
@@ -140,6 +161,7 @@ private struct PreferencesView: View {
       } catch { status = error.localizedDescription }
     }.task {
       while !Task.isCancelled {
+        refreshZenz()
         do { try await Task.sleep(for: .seconds(1)) } catch { return }
         if !busy { refreshInput() }
       }

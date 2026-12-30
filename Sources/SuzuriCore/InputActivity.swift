@@ -6,16 +6,33 @@ struct InputActivity: Sendable {
   private var previous: (String, TypingTime)?
   private var start: Double?
   private var operations = 0
-  private var menu = false
-  private var model = false
+  private var initial: ZenzOutcome?
+  private var final: ZenzOutcome?
   private var priority = false
   private var wait: Double?
   private var provisional = false
   private var leader: String?
   private var dictionary: String?
 
-  mutating func prediction(_ response: Response) {
-    model = response.usedModel
+  mutating func resetPrediction() {
+    initial = nil
+    final = nil
+    provisional = false
+    wait = nil
+    priority = false
+    leader = nil
+    dictionary = nil
+  }
+
+  mutating func prediction(_ response: Response, appended: Bool) {
+    // A later ranking can add model candidates without changing the first
+    // visible row, its wait time or the fact it was provisional.
+    if appended {
+      if final != .used { final = response.zenz }
+      return
+    }
+    initial = response.zenz
+    final = response.zenz
     priority = response.priorityMatch
     wait = response.waitMS
     provisional = response.provisional
@@ -67,7 +84,8 @@ struct InputActivity: Sendable {
     }
     previous = (key, time)
     if action != "input" { operations += 1 }
-    if !before.selecting && (after.selecting || after.activityPending) { menu = true }
+    let inMenu = before.selecting || before.activityPending
+    if !inMenu && after.activityNeedsPrediction { resetPrediction() }
     if after.registering { add("register") }
     if action == "cancel" && before.converting { add("cancel") }
     if before.converting && !after.converting
@@ -94,7 +112,7 @@ struct InputActivity: Sendable {
           add("operations", operations)
         }
         if entry.adjustedBoundary { add("boundary") }
-        if menu {
+        if inMenu {
           add("menu")
           let reading = entry.parts.reading
           if (1...4).contains(reading.count), !entry.parts.contains(where: \.fixed),
@@ -110,13 +128,22 @@ struct InputActivity: Sendable {
             add("rank", rank)
             if rank == 1 { add("first") }
           }
-          if let wait { add("wait", min(10000, Int(wait.rounded()))) }
-          if provisional { add("provisional") }
-          add(model ? "model" : "fallback")
+          let prediction = before.activity
+          if let wait = prediction.wait { add("wait", min(10000, Int(wait.rounded()))) }
+          if prediction.provisional { add("zenzProvisional") }
+          let first =
+            prediction.initial ?? (before.activityNeedsPrediction ? .earlyCommit : .notApplicable)
+          let last = prediction.final ?? first
+          add("zenzMenus")
+          add(first.initialKey)
+          add(last.finalKey)
+          if first != .used && last == .used { add("zenzLate") }
+          let priority = prediction.priority
+          let leader = prediction.leader
           if priority { add("priority") }
           let surface = entry.parts.surface
-          if model, let leader, surface == leader { add("modelHit") }
-          if let dictionary, surface == dictionary { add("dictionaryHit") }
+          if first == .used, let leader, surface == leader { add("modelHit") }
+          if let dictionary = prediction.dictionary, surface == dictionary { add("dictionaryHit") }
           if let leader, priority, before.activityWhole, leader != before.candidates.first {
             if entry.selectedRank == 1 {
               add("learnedHit")

@@ -5,7 +5,7 @@ import SuzuriHistory
 import SuzuriInput
 
 private let pipeline = Pipeline(
-  weights: Bundle.main.url(forResource: "model", withExtension: "gguf"),
+  weights: Bundle.main.resourceURL?.appendingPathComponent("model.gguf"),
   database: Pipeline.historyDatabase,
   terms: Bundle.main.url(forResource: "terms", withExtension: "sqlite"),
   dictionaryDirectory: Pipeline.historyDatabase.deletingLastPathComponent().appendingPathComponent(
@@ -409,7 +409,17 @@ let app = NSApplication.shared
 guard let id = Bundle.main.bundleIdentifier,
   let name = Bundle.main.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String
 else { exit(2) }
-Task.detached(priority: .userInitiated) { await pipeline.prepareConversion() }
+Task.detached(priority: .userInitiated) {
+  try? ZenzStatus.loading.publish()
+  var previous: ZenzStatus?
+  while !Task.isCancelled {
+    let state = await pipeline.prepareConversion()
+    if state != previous { try? state.publish() }
+    guard state == .retrying else { return }
+    previous = state
+    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+  }
+}
 let server = IMKServer(name: name, bundleIdentifier: id)
 Task.detached(priority: .background) {
   while !Task.isCancelled {
