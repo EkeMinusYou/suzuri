@@ -136,7 +136,8 @@ public actor Pipeline {
         }
         scored += 1
         let ranking = clauses.rank(words, reading: kana, context: context) {
-          let generated = (try? decoder.beam(reading: kana, context: context)) ?? [:]
+          let plan = (try? decoder.searchBudget(reading: kana, context: context)) ?? .init(gap: 1)
+          let generated = (try? decoder.beam(reading: kana, context: context, plan: plan)) ?? [:]
           // The surrounding text may suppress other valid spellings entirely.
           // Use the reading alone for recall, but compare scores in one context.
           var candidates = words
@@ -153,9 +154,22 @@ public actor Pipeline {
           // Beam hypotheses already have full contextual scores including EOS.
           // Keep the leader as a reference and spend the remaining budget on new spellings.
           candidates = [candidates[0]] + candidates.dropFirst().filter { generated[$0] == nil }
-          let ranked = (try? decoder.scores(candidates, reading: kana, context: context)) ?? [:]
+          var neighbors = [String]()
+          if kana == job.reading, job.okuri == nil,
+            let top = generated.max(by: { $0.value < $1.value })?.key
+          {
+            var seen = Set(candidates).union(generated.keys)
+            neighbors = Array(
+              converter.neighbors(top, parts: job.pieces).filter { seen.insert($0).inserted }
+                .prefix(4))
+            candidates.insert(contentsOf: neighbors, at: 1)
+          }
+          let ranked =
+            (try? decoder.scores(candidates, reading: kana, context: context, plan: plan)) ?? [:]
           var scores = ranked.merging(generated, uniquingKeysWith: max)
-          for word in extra where scores[word] == nil { scores[word] = -.greatestFiniteMagnitude }
+          for word in extra + neighbors where scores[word] == nil {
+            scores[word] = -.greatestFiniteMagnitude
+          }
           return scores
         }
         scoredCandidates += ranking.values.filter { $0 > -.greatestFiniteMagnitude }.count

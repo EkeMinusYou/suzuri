@@ -58,7 +58,22 @@ public struct Converter: Sendable {
     paths[0] = [([], 0)]
     var prefixOnly: (path: [Piece], score: Int)?
     for i in parts.indices {
-      let best = paths[i].sorted { $0.1 > $1.1 }.prefix(6)
+      // Keep the best spelling for each segmentation before spending slots on
+      // homophones. Subsequent transitions depend on the preceding boundary.
+      let ordered = paths[i].sorted { $0.1 > $1.1 }
+      var seen = Set<[Range<Int>]>()
+      var best = [([Piece], Int)]()
+      var rest = [([Piece], Int)]()
+      for item in ordered.prefix(48) {
+        let spans = item.0.filter { $0.text != $0.reading }.map(\.range)
+        if seen.insert(spans).inserted {
+          best.append(item)
+        } else if rest.count < 6 {
+          rest.append(item)
+        }
+        if best.count == 6 { break }
+      }
+      best += rest.prefix(6 - best.count)
       paths[i] = []
       var key = ""
       for j in i..<min(i + 24, parts.count) {
@@ -151,7 +166,63 @@ public struct Converter: Sendable {
         }
       }
     }
-    return paths[parts.count]?[chars.count]
+    if let exact = paths[parts.count]?[chars.count] { return exact }
+    // Recover editable kana edges around an unknown model-generated stem.
+    // Never split a multi-kana rule or infer an internal kanji boundary.
+    guard !hasLatin, parts.count > 1, !output.isEmpty else { return nil }
+    var middle = parts[...]
+    var text = output[...]
+    while middle.count > 1, let tail = middle.last, text.count > tail.reading.count,
+      text.hasSuffix(tail.reading)
+    {
+      text = text.dropLast(tail.reading.count)
+      middle = middle.dropLast()
+    }
+    while middle.count > 1, let head = middle.first, text.count > head.reading.count,
+      text.hasPrefix(head.reading)
+    {
+      text = text.dropFirst(head.reading.count)
+      middle = middle.dropFirst()
+    }
+    guard middle.count != parts.count else { return nil }
+    return Array(parts[..<middle.startIndex]) + Array(middle).merged(String(text))
+      + Array(parts[middle.endIndex...])
+  }
+
+  /// Reopen kana/kanji boundaries on a complete model hypothesis while keeping
+  /// the rest of its sentence. Only move an edge at a real stroke boundary.
+  package func neighbors(_ output: String, parts: [Piece]) -> [String] {
+    guard parts.count <= 20, let aligned = align(output, to: parts), aligned.count > 1 else {
+      return []
+    }
+    var result = [String]()
+    for i in aligned.indices.dropFirst() {
+      let previous = aligned[i - 1]
+      let current = aligned[i]
+      if previous.reading == previous.text && current.reading != current.text {
+        let raw = parts.filter { previous.range.contains($0.range.lowerBound) }
+        for n in 1...min(2, max(1, raw.count)) {
+          let extensionText = Array(raw.suffix(n)).reading
+          let key = extensionText + current.reading
+          guard key.count <= 16 else { continue }
+          for option in (words[key] ?? []).prefix(2) where option != key {
+            let head = Array(aligned[..<i]).surface.dropLast(extensionText.count)
+            result.append(String(head) + option + Array(aligned[(i + 1)...]).surface)
+          }
+        }
+      }
+      if i == aligned.count - 1 && previous.reading != previous.text
+        && current.reading == current.text
+        && current.reading.count <= 3
+      {
+        for option in (words[current.reading] ?? []).prefix(2) where option != current.text {
+          var variant = aligned
+          variant[i].text = option
+          result.append(variant.surface)
+        }
+      }
+    }
+    return result
   }
 
   public func predict(
@@ -244,6 +315,29 @@ public struct Converter: Sendable {
           proposals.append(pending.merged(word))
         }
         proposals += options.prefix(2)
+        // Mix each model-aligned stem with a kana tail and the reverse.
+        // A replacement must preserve complete rule boundaries.
+        if original.count > 1 {
+          for cut in original.indices.dropFirst().prefix(6) {
+            let edge = original[cut].range.lowerBound
+            guard let split = pending.firstIndex(where: { $0.range.lowerBound == edge }) else {
+              continue
+            }
+            let left = Array(original[..<cut])
+            let right = Array(original[cut...])
+            let rawLeft = Array(pending[..<split])
+            let rawRight = Array(pending[split...])
+            if left.surface != rawLeft.surface && right.surface != rawRight.surface {
+              proposals.append(left + rawRight)
+              proposals.append(rawLeft + right)
+            }
+            if right.surface == rawRight.surface && left.surface != rawLeft.surface {
+              for word in (words[rawRight.reading] ?? []).prefix(2) where word != rawRight.reading {
+                proposals.append(left + rawRight.merged(word))
+              }
+            }
+          }
+        }
       }
       for i in original.indices where original[i].text != original[i].reading {
         for word in (words[original[i].reading] ?? []).prefix(3) where word != original[i].text {
@@ -274,6 +368,16 @@ public struct Converter: Sendable {
       proposals.sort {
         scores[$0.surface, default: -.infinity] > scores[$1.surface, default: -.infinity]
       }
+      // The winning rescored hypothesis may differ from the greedy and beam
+      // leaders. Retain its boundary variants without giving them a score.
+      if !scores.isEmpty {
+        let extras = neighbors(proposals[0].surface, parts: pending).filter {
+          seen.insert($0).inserted
+        }
+        .prefix(4).map { align($0, to: pending) ?? pending.merged($0) }
+        let index = proposals.firstIndex { scores[$0.surface] == nil } ?? proposals.count
+        proposals.insert(contentsOf: extras, at: max(1, index))
+      }
       let unadjusted = proposals[0].surface
       modelLeader += unadjusted
       dictionaryLeader += options.first?.surface ?? reading
@@ -295,7 +399,7 @@ public struct Converter: Sendable {
         best = proposals[0]
       }
       alternatives = alternatives.map { $0 + best }
-      for option in proposals where option.surface != best.surface && alternatives.count < 10 {
+      for option in proposals where option.surface != best.surface && alternatives.count < 18 {
         alternatives.append(preferred + option)
       }
       preferred += best

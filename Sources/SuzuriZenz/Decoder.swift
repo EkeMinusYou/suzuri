@@ -201,9 +201,39 @@ public final class Decoder {
     return m + logf(vDSP.sum(vForce.exp(vDSP.add(-m, logits))))
   }
 
+  package struct SearchBudget {
+    package let width: Int
+    package let candidates: Int
+    package let tokens: Int
+    package init(gap: Float) {
+      switch gap {
+      case ..<0.35: (width, candidates, tokens) = (5, 20, 56)
+      case 4...: (width, candidates, tokens) = (2, 10, 24)
+      default: (width, candidates, tokens) = (3, 12, 32)
+      }
+    }
+  }
+
+  /// A small gap anywhere along the greedy path indicates competing spellings.
+  package func searchBudget(reading: String, context: String) throws -> SearchBudget {
+    let kana = reading.applyingTransform(.hiraganaToKatakana, reverse: false) ?? reading
+    let input = try prompt(tokens("\u{ee00}" + kana + "\u{ee01}"), context: context)
+    guard promptLength == input.count, prefix.starts(with: input), !branchScores.isEmpty
+    else { return .init(gap: 1) }
+    var gap = Float.infinity
+    for var logits in branchScores {
+      let (id, first) = vDSP.indexOfMaximum(logits)
+      logits[Int(id)] = -.infinity
+      gap = min(gap, first - vDSP.maximum(logits))
+    }
+    return .init(gap: gap)
+  }
+
   /// Expand the same prompt as the greedy pass. A branch owns its KV suffix,
   /// while Swift arrays share the immutable prefix until the next append.
-  package func beam(reading: String, context: String) throws -> [String: Float] {
+  package func beam(reading: String, context: String, plan: SearchBudget = .init(gap: 1)) throws
+    -> [String: Float]
+  {
     guard !reading.isEmpty, reading.count <= 16 else { return [:] }
     let kana = reading.applyingTransform(.hiraganaToKatakana, reverse: false) ?? reading
     let input = try prompt(tokens("\u{ee00}" + kana + "\u{ee01}"), context: context)
@@ -219,7 +249,7 @@ public final class Decoder {
       let logits: Vector
       let score: Float
     }
-    let width = 3
+    let width = plan.width
     rewind(to: input.count)
     var active = [Branch(state: cache, ids: [], logits: branchScores[0], score: 0)]
     var finished = [String: Float]()
@@ -282,8 +312,9 @@ public final class Decoder {
 
   /// Score complete spellings including EOS. Share the reading and left context
   /// across branches, and bound extra forward passes for interactive typing.
-  package func scores(_ words: [String], reading: String, context: String) throws -> [String: Float]
-  {
+  package func scores(
+    _ words: [String], reading: String, context: String, plan: SearchBudget = .init(gap: 1)
+  ) throws -> [String: Float] {
     guard words.count > 1, reading.count <= 16 else { return [:] }
     let kana = reading.applyingTransform(.hiraganaToKatakana, reverse: false) ?? reading
     let body = try tokens("\u{ee00}" + kana + "\u{ee01}")
@@ -291,9 +322,9 @@ public final class Decoder {
     guard input.count <= 230, input.count == promptLength, prefix.starts(with: input),
       !branchScores.isEmpty
     else { return [:] }
-    var budget = 32
+    var budget = plan.tokens
     var candidates = [(String, [Int])]()
-    for word in words.prefix(12) {
+    for word in words.prefix(plan.candidates) {
       guard word.count <= 20 else { continue }
       let ids = try tokens(word)
       guard !ids.isEmpty, ids.count <= 16 else { continue }

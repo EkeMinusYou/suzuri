@@ -82,3 +82,12 @@ func beamRanksCompleteOutputsAndPreservesGreedyState() throws {
   #expect(try decoder.convert(reading, context: context) == greedy)
   #expect(try decoder.beam(reading: String(repeating: "あ", count: 17), context: "").isEmpty)
 }
+
+@Test func uncertainSearchAllocatesMoreBranchesAndScoringWork() {
+  let confident = Decoder.SearchBudget(gap: 5)
+  let normal = Decoder.SearchBudget(gap: 1)
+  let ambiguous = Decoder.SearchBudget(gap: 0.1)
+  #expect(confident.width < normal.width && normal.width < ambiguous.width)
+  #expect(confident.tokens < normal.tokens && normal.tokens < ambiguous.tokens)
+  #expect(confident.candidates < normal.candidates && normal.candidates < ambiguous.candidates)
+}

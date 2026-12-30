@@ -303,11 +303,14 @@ func referenceAZIKReadings() throws {
   let frozen = e.candidates
   let selected = e.marked
   let job = try #require(e.request)
-  let response = Response([job.pieces.merged("きょうは雨です？"), job.pieces.merged("今日は雨です？")])
+  let fresh = "きょうはアメです？"
+  #expect(!frozen.contains(fresh))
+  let duplicate = try #require(frozen.first)
+  let response = Response([job.pieces.merged(fresh), job.pieces.merged(duplicate)])
   e.receive(response, for: previous)
   #expect(e.candidates == frozen)
   e.receive(response, for: job)
-  #expect(e.candidates == frozen + ["きょうは雨です？"])
+  #expect(e.candidates == frozen + [fresh])
   #expect(e.selected == 1 && e.marked == selected && e.request == nil)
   _ = e.act(.cancel)
   e.receive(response, for: job)

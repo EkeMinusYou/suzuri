@@ -205,3 +205,26 @@ func allReferenceRulesWorkInPlainInput() throws {
     job, score: { _, _, _ in ["紙を": -5, "髪を": -1] }, model: { _, _ in "紙を" })
   #expect(result.choices.first?.surface == "髪を")
 }
+
+@Test func shiftedModelBoundaryKeepsTheRestOfTheSentence() throws {
+  var e = Editor(rules: try Rules(""))
+  e.feed(":ここではきものをぬいでください")
+  let job = try #require(e.request)
+  var converter = Converter()
+  converter.words = ["きもの": ["着物"], "はきもの": ["履物"], "ぬい": ["脱い"]]
+  let response = converter.predict(
+    job, score: { _, _, _ in ["ここでは着物を脱いでください": -1] }, model: { _, _ in "ここでは着物を脱いでください" })
+  let alternative = try #require(response.choices.first { $0.surface == "ここで履物を脱いでください" })
+  #expect(alternative.reading == job.reading)
+  #expect(alternative.contains { $0.reading == "はきもの" && $0.text == "履物" })
+}
+
+@Test func finalScoredStemCanExposeKanaSuffixAlternatives() throws {
+  var e = Editor(rules: try Rules(""))
+  e.feed(":ごじゅっぷんご")
+  let job = try #require(e.request)
+  var converter = Converter()
+  converter.words = ["ご": ["語", "後", "五"], "じゅっぷん": ["十分"]]
+  let result = converter.predict(job, score: { _, _, _ in ["五十分ご": -1] }, model: { _, _ in "ご十分ご" })
+  #expect(result.choices.contains { $0.surface == "五十分後" })
+}
