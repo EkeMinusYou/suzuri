@@ -316,7 +316,17 @@ public struct Editor: Sendable {
     }
   }
   private func render(_ p: [Piece]) -> Layout {
-    Layout(p, spacing: spacing && converting, exceptions: exceptions)
+    var excluded = exceptions
+    if converting, spacing, !abbrev, !selecting,
+      let pending = rules.pendingLatinPrefix(strokes, at: cursor),
+      let first = p.firstIndex(where: { $0.range.lowerBound == pending.lowerBound }),
+      let last = p.lastIndex(where: { $0.range.upperBound == cursor }), first <= last,
+      p[first...last].surface == String(strokes[pending].map(\.char))
+    {
+      excluded.insert(pending.lowerBound)
+      excluded.insert(pending.upperBound)
+    }
+    return Layout(p, spacing: spacing && converting, exceptions: excluded)
   }
   private mutating func invalidate() {
     generation += 1

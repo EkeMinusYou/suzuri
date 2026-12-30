@@ -26,3 +26,30 @@ private func exampleRules() throws -> Rules {
     #expect(editor.marked == expected)
   }
 }
+
+@Test func pendingKanaDoesNotCreateEnglishSpaces() async throws {
+  let rules = try exampleRules()
+  for prefix in ["r", "ky", "sh", "ch", "t"] {
+    var e = Editor(rules: rules)
+    e.feed(":sei" + prefix)
+    #expect(e.marked == "せい" + prefix)
+    let request = try #require(e.request)
+    e.receive(Converter().predict(request), for: request)
+    #expect(e.marked.hasSuffix(prefix) && !e.marked.contains(" "))
+    _ = e.act(.backspace)
+    #expect(!e.marked.contains(" "))
+  }
+  var e = Editor(rules: rules)
+  e.feed(":seiri")
+  #expect(e.marked == "せいり")
+  _ = e.act(.left)
+  _ = e.act(.left)
+  e.feed("k")
+  #expect(e.marked == "せいkり")
+  var latin = Editor(rules: rules)
+  latin.feed(":sei/r")
+  #expect(latin.marked == "せい r")
+  _ = latin.act(.enter)
+  latin.feed("de")
+  #expect(latin.marked == "せい r で")
+}

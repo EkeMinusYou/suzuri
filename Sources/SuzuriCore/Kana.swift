@@ -44,6 +44,19 @@ public struct Rules: Sendable {
     }
     return keys.count
   }
+  // A pending kana prefix can span several unconverted strokes, e.g. "ky".
+  func pendingLatinPrefix(_ keys: [Stroke], at end: Int) -> Range<Int>? {
+    guard longest > 1, end > 0 else { return nil }
+    var result: Range<Int>?
+    var suffix = ""
+    for i in stride(from: end - 1, through: max(0, end - longest + 1), by: -1) {
+      let key = keys[i]
+      guard !key.literal, key.char.isASCII, key.char.isLetter else { break }
+      suffix.insert(key.char, at: suffix.startIndex)
+      if prefixes.contains(suffix) { result = i..<end }
+    }
+    return result
+  }
   func match(_ keys: ArraySlice<Stroke>) -> (String, Int)? {
     var best: (String, Int)?
     var s = ""
