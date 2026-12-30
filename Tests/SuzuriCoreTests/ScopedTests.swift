@@ -176,3 +176,32 @@ func allReferenceRulesWorkInPlainInput() throws {
   _ = e.act(.cancel)
   #expect(!e.abbrev && !e.active)
 }
+
+@Test func partialPreferencesCompeteWithWholeClauseScores() throws {
+  var editor = Editor(rules: try Rules(""))
+  editor.feed(":さんこうにしている?")
+  let job = try #require(editor.request)
+  var converter = Converter()
+  converter.words = ["さんこ": ["三こ", "三鈷"], "う": ["卯"], "にし": ["西"], "さんこう": ["参考"]]
+  converter.preferences = ["さんこ": ["三こ"]]
+  let choices = converter.predict(
+    job, supplemental: { _, _ in ["参考にしている"] },
+    score: { words, _, _ in
+      #expect(words.contains("三こ卯西テイル"))
+      return ["参考にしている": -1, "三鈷卯西TAIL": -12, "三こ卯西テイル": -20]
+    }, model: { _, _ in "三鈷卯西TAIL" }
+  ).choices.map(\.surface)
+  #expect(choices.first == "参考にしている？")
+  #expect(choices.contains("三こ卯西テイル？"))
+}
+
+@Test func matchingPartialPreferenceDoesNotFreezeModelSegmentation() throws {
+  var editor = Editor(rules: try Rules(""))
+  editor.feed(":かみを")
+  let job = try #require(editor.request)
+  var converter = Converter()
+  converter.preferences = ["かみ": ["紙"]]
+  let result = converter.predict(
+    job, score: { _, _, _ in ["紙を": -5, "髪を": -1] }, model: { _, _ in "紙を" })
+  #expect(result.choices.first?.surface == "髪を")
+}

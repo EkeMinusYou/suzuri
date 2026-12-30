@@ -199,15 +199,16 @@ public struct Converter: Sendable {
         best = options.first ?? pending
       }
       let original = best
-      var personalized = false
+      var personalized = original
       for i in best.indices {
         if let replacement = preferences[best[i].reading]?.first, !replacement.isEmpty {
-          personalized = true
-          best[i].text = replacement
+          personalized[i].text = replacement
         }
       }
       var proposals = [original]
       if let latinAlternative { proposals.append(pending.merged(latinAlternative)) }
+      // A preferred spelling for a fragment does not validate the surrounding segmentation.
+      if personalized.surface != original.surface { proposals.append(personalized) }
       for word in supplemental(reading, context) where word != original.surface {
         proposals.append(align(word, to: pending) ?? pending.merged(word))
       }
@@ -240,7 +241,9 @@ public struct Converter: Sendable {
       proposals.sort {
         scores[$0.surface, default: -.infinity] > scores[$1.surface, default: -.infinity]
       }
-      if !personalized {
+      if let exact = preferences[reading]?.first, !exact.isEmpty {
+        best = proposals.first { $0.surface == exact } ?? pending.merged(exact)
+      } else {
         best = proposals[0]
       }
       alternatives = alternatives.map { $0 + best }
