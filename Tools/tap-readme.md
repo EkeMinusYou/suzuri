@@ -6,6 +6,8 @@ Apple Silicon、macOS 26 以降。次のコマンドでインストールでき�
 brew install --cask EkeMinusYou/suzuri/suzuri
 ```
 
+初回起動には macOS のセキュリティ検査が適用されます。v0.1.0 はアドホック署名で Apple の公証を受けていないため、起動が拒否される場合があります。
+
 更新は次のコマンドで行います。
 
 ```sh
