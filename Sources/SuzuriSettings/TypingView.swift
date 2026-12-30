@@ -38,7 +38,7 @@ struct TypingView: View {
         Button("更新") { load() }
         Button("統計を削除…") { confirm = true }
       }
-      Text("学習が有効なアプリのみ。最大4文字のかな列と入力経路、キー間隔、打ち直しの集計をこの Mac に28日間保存します。").font(.caption)
+      Text("操作キー・変換結果の採用率・最大4かなの経路をこの Mac に28日間集計。学習オフ・セキュア入力は対象外。").font(.caption)
         .foregroundStyle(.secondary)
       if !error.isEmpty { Text(error).foregroundStyle(.red).font(.caption) }
       Divider()

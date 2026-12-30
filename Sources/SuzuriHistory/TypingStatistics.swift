@@ -18,6 +18,7 @@ package struct TypingReport: Sendable {
       return nil
     }
   }
+  package var activity = ActivityReport()
   package var rows: [Row] = []
   package var paths = [String: [String: PathStats]]()
   package var sequences = [String: Int]()
@@ -81,6 +82,7 @@ extension Store {
         for metric in sample.metrics {
           counts[sample.converting, default: [:]][metric, default: 0] += 1
         }
+        if sample.rule < 0 { continue }
         // -1 counts complete rules. Other buckets store intervals rounded to 10 ms.
         for bucket in [-1] + sample.intervals.map({ (($0 + 5) / 10) * 10 }) {
           try run(
@@ -147,6 +149,10 @@ extension Store {
       guard let kind = TypingMetric.Kind(rawValue: column(stmt, 0)),
         let bucket = Int(column(stmt, 2)), let n = Int(column(stmt, 3))
       else { return }
+      if kind == .activity {
+        report.activity.add(column(stmt, 1), bucket, n)
+        return
+      }
       if kind == .completed || kind == .replaced {
         guard let index = Int(column(stmt, 1)), rules.definitions.indices.contains(index) else {
           return
@@ -163,7 +169,7 @@ extension Store {
       }
       guard let first = text.first else { return }
       switch kind {
-      case .completed, .replaced, .path, .pathEdit: break
+      case .completed, .replaced, .path, .pathEdit, .activity: break
       case .kana: report.sequences[text] = n
       case .key: report.keys[first] = n
       case .correction: report.corrections[first] = n
@@ -293,5 +299,64 @@ package struct PathStats: Sendable {
       daily[day, default: Day()].count += count
       if ms >= 0 { daily[day, default: Day()].histogram[ms, default: 0] += count }
     }
+  }
+}
+
+package struct ActivityReport: Sendable {
+  package var keys = [String: Int]()
+  package var actions = [String: [String: Int]]()
+  package var pairs = [String: KeyPair]()
+  package var physical = TypingReportKeys()
+  private var values = [String: [Int: Int]]()
+  package var total: Int { keys.values.reduce(0, +) }
+  package func count(_ name: String) -> Int { values[name]?.values.reduce(0, +) ?? 0 }
+  package func sum(_ name: String) -> Int {
+    values[name]?.reduce(0) { $0 + $1.key * $1.value } ?? 0
+  }
+  package func distribution(_ name: String) -> KeyPair.Distribution { .init(values[name] ?? [:]) }
+  package func frequency(_ name: String) -> Int { actions[name]?.values.reduce(0, +) ?? 0 }
+  package var controls: Int { total - frequency("input") }
+
+  static func base(_ name: String) -> Character? {
+    let key = name.replacingOccurrences(of: "ctrl-", with: "").replacingOccurrences(
+      of: "shift-", with: "")
+    if key.count == 1 { return key.first }
+    return [
+      "space": " ", "return": "↩", "backspace": "⌫", "delete": "⌦", "tab": "⇥", "escape": "⎋",
+      "left": "←", "right": "→", "up": "↑", "down": "↓", "kana": "か", "eisu": "英", "f8": "⑧",
+      "f10": "⑩",
+    ][key]
+  }
+
+  mutating func add(_ name: String, _ bucket: Int, _ n: Int) {
+    if name.hasPrefix("key:") || name.hasPrefix("pair:") {
+      let labels = name.dropFirst(name.hasPrefix("key:") ? 4 : 5).components(separatedBy: "\t")
+      guard labels.count == 2 else { return }
+      let a = labels[0]
+      let b = labels[1]
+      if name.hasPrefix("key:") {
+        actions[a, default: [:]][b, default: 0] += n
+        keys[b, default: 0] += n
+        if let ch = Self.base(b) { physical.keys[ch, default: 0] += n }
+      } else {
+        pairs[a + " → " + b, default: KeyPair()].add(bucket, count: n, across: false)
+        if let x = Self.base(a), let y = Self.base(b) {
+          physical.pairs[String([x, y]), default: KeyPair()].add(bucket, count: n, across: false)
+        }
+      }
+    } else {
+      values[name, default: [:]][bucket, default: 0] += n
+    }
+  }
+}
+
+package struct TypingReportKeys: Sendable {
+  var keys = [Character: Int]()
+  var pairs = [String: KeyPair]()
+  package var report: TypingReport {
+    var result = TypingReport()
+    result.keys = keys
+    result.pairs = pairs
+    return result
   }
 }

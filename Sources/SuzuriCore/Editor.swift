@@ -35,6 +35,9 @@ public struct Response: Sendable {
   package var scoredCandidates = 0
   package var elapsedMS = 0.0
   package var priorityMatch = false
+  package var waitMS: Double?
+  package var modelLeader: String?
+  package var dictionaryLeader: String?
   public var exceptions = Set<Int>()
   public var dictionary = [String: [String]]()
   public var choices: [[Piece]]
@@ -50,6 +53,9 @@ public struct Commit: Sendable {
   public let parts: [Piece]
   public let text: String
   public let manual: Bool
+  package var selectedRank: Int?
+  package var rejected: String?
+  package var adjustedBoundary = false
   public let exceptions: Set<Int>
 }
 public enum Effect: Sendable {
@@ -74,7 +80,7 @@ private struct Menu: Sendable {
 }
 
 public struct Editor: Sendable {
-  private var session = UUID()
+  private(set) var session = UUID()
   private var generation = 0
   public var rules: Rules
   public var conversionKey: Character = ":"
@@ -108,6 +114,7 @@ public struct Editor: Sendable {
   private var afterAbbreviation = false
   package mutating func breakAdjacency() {
     typingRun = TypingRun()
+    activity = InputActivity()
     deletion = nil
     adjacent = false
     afterAbbreviation = false
@@ -115,7 +122,13 @@ public struct Editor: Sendable {
   private var strokes = [Stroke]()
   private var typingRun = TypingRun()
   private var deletion: TypingDeletion?
-  private var timing: TypingTime?
+  var timing: TypingTime?
+  var activity = InputActivity()
+  var activityPending: Bool { deferredMenu != nil }
+  var activityWhole: Bool { menu?.whole == true }
+  var activityOkuri: Bool { okuriStart != nil }
+  mutating func addActivity(_ sample: TypingSample) { samples.append(sample) }
+  private var changedBoundary = false
   private var sequence = 0
   private var samples = [TypingSample]()
 
@@ -123,6 +136,7 @@ public struct Editor: Sendable {
     sequence += 1
     if timing?.token != token {
       typingRun = TypingRun()
+      activity = InputActivity()
       deletion = nil
       for i in strokes.indices { strokes[i].timing = nil }
     }
@@ -282,6 +296,9 @@ public struct Editor: Sendable {
   }
   public mutating func receive(_ result: Response, for job: Request, openingMenu: Bool = false) {
     guard isCurrent(job) else { return }
+    if timing != nil && (deferredMenu != nil || openingMenu || menu == nil) {
+      activity.prediction(result)
+    }
     completionHint = result.hint
     let protected = job.pieces.filter(\.fixed)
     let valid = result.choices.filter { parts in
@@ -462,6 +479,7 @@ public struct Editor: Sendable {
     completionHint = nil
     completion = nil
     manual = false
+    changedBoundary = false
     invalidate()
   }
   private mutating func spaced(_ text: String, starts: Bool = false, ends: Bool = false) -> String {
@@ -519,10 +537,15 @@ public struct Editor: Sendable {
     }
     let text = spaced(
       marked, starts: strokes.first?.abbreviation == true, ends: strokes.last?.abbreviation == true)
-    let event = Commit(
+    var event = Commit(
       contextID: suffixID(context), id: UUID(), app: app, parts: pieces, text: text,
       manual: manual || selecting,
       exceptions: exceptions)
+    if let menu, menu.whole { event.selectedRank = menu.index + 1 }
+    if let menu, menu.whole, menu.index != 0 {
+      event.rejected = menu.options.first?.surface
+    }
+    event.adjustedBoundary = changedBoundary
     if timing != nil { for i in strokes.indices { strokes[i].timing = nil } }
     previous = (event, strokes, context)
     context = String((context + event.text).suffix(64))
@@ -718,6 +741,7 @@ public struct Editor: Sendable {
         return section == p.range ? [p] : rules.parse(strokes, section)
       }
     }
+    if action == .shorten || action == .extend { changedBoundary = true }
     menu = Menu(
       target: range, options: options(slice(range), whole: false),
       whole: false, before: slice(0..<range.lowerBound),

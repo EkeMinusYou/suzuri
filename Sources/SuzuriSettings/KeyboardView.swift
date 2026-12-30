@@ -4,7 +4,7 @@ import SwiftUI
 
 private func label(_ ch: Character) -> String { ch == " " ? "␣" : String(ch) }
 
-private struct Board<Content: View>: View {
+struct Board<Content: View>: View {
   let profile: KeyboardProfile
   @ViewBuilder var cap: (Character) -> Content
   var body: some View {

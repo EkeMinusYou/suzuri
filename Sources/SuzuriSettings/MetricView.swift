@@ -8,6 +8,7 @@ enum MetricPage: String, CaseIterable {
   case edits = "打ち直し"
   case fingers = "運指"
   case days = "日別"
+  case activity = "操作・変換"
 }
 
 private func rate(_ part: Int, _ total: Int) -> String {
@@ -34,6 +35,7 @@ struct MetricView: View {
     case .edits: edits
     case .fingers: fingers
     case .days: days
+    case .activity: ActivityView(data: report.activity)
     }
   }
 

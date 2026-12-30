@@ -1,7 +1,8 @@
 import Foundation
 import SuzuriCore
-@testable import SuzuriHistory
 import Testing
+
+@testable import SuzuriHistory
 
 private func typeSamples(_ text: String, editor: inout Editor, token: String? = "test")
   -> [TypingSample]
@@ -245,4 +246,52 @@ private func metrics(_ rules: Rules, _ samples: [TypingSample]) throws -> Typing
   #expect(report.paths.keys.allSatisfy { $0.count <= 4 })
   try db.resetTyping()
   #expect(try db.typingReport(rules: rules, includingPaths: true).paths.isEmpty)
+}
+
+@Test func activityCountsResolvedActionsAndSeparatesSensitiveInput() throws {
+  let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: url) }
+  let db = try Store(url: url)
+  try db.setTypingEnabled(true)
+  let token = try #require(try db.typingToken())
+  let rules = try Rules("ka,か\nz ,　")
+  let settings = Settings(rules: rules)
+  var editor = Editor(rules: rules)
+  var samples = [TypingSample]()
+  var t = 0.0
+  func key(_ name: String, _ ch: Character? = nil) {
+    t += 0.08
+    editor.beginTypingEvent(at: t, token: token)
+    _ = editor.key(name, character: ch, settings: settings)
+    samples += editor.takeTypingSamples()
+  }
+  key("shift-;", ":")
+  key("k", "k")
+  key("a", "a")
+  let job = try #require(editor.request)
+  editor.receive(Response([job.pieces.merged("蚊"), job.pieces.merged("科")]), for: job)
+  key("space", " ")
+  key("space", " ")
+  key("return")
+  key("shift-f10")
+  key("p", "p")
+  key("shift-f8")
+  key("/", "/")
+  key("q", "q")
+  key("return")
+  key("z", "z")
+  key("space", " ")
+  try db.recordTyping(samples, layout: rules.layoutID, token: token)
+  let report = try db.typingReport(rules: rules)
+  let a = report.activity
+  #expect(a.frequency("sticky") == 1 && a.frequency("convert") == 1 && a.frequency("next") == 1)
+  #expect(a.frequency("direct") == 1 && a.frequency("japanese") == 1)
+  #expect(a.frequency("input") == 4)
+  #expect(a.sum("rank") == 2 && a.count("menu") == 1)
+  #expect(a.keys["p"] == nil && a.keys["q"] == nil)
+  #expect(a.pairs["shift-; → k"]?.distribution(across: nil).median == 80)
+  #expect(a.total == 12 && report.strokes == 2)
+  try db.resetTyping()
+  try db.recordTyping(samples, layout: rules.layoutID, token: token)
+  #expect(try db.typingReport(rules: rules).activity.total == 0)
 }

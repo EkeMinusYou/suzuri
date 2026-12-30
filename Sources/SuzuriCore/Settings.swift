@@ -119,6 +119,29 @@ extension Editor {
   public mutating func key(
     _ name: String, character: Character?, settings: Settings, lookup: AbbreviationLookup? = nil
   ) -> [Effect] {
+    guard let timing, !registering else {
+      var ignored = ""
+      return route(
+        name, character: character, settings: settings, lookup: lookup, operation: &ignored)
+    }
+    let before = self
+    var operation = "input"
+    let effects = route(
+      name, character: character, settings: settings, lookup: lookup, operation: &operation)
+    let after = self
+    if let sample = activity.observe(
+      name, operation: operation, time: timing, before: before,
+      after: after, effects: effects)
+    {
+      addActivity(sample)
+    }
+    return effects
+  }
+
+  private mutating func route(
+    _ name: String, character: Character?, settings: Settings,
+    lookup: AbbreviationLookup?, operation: inout String
+  ) -> [Effect] {
     if name == "ctrl-j" { return [.pass] }
     let state =
       direct
@@ -136,6 +159,7 @@ extension Editor {
     }
     let action = binding(name)
     if confirmingRemoval {
+      operation = "removal"
       return confirmRemoval(action, character: character, lookup: lookup)
     }
     if registering {
@@ -150,11 +174,27 @@ extension Editor {
     {
       return insert(ch)
     }
-    if let ch = character, ch == conversionKey, !abbrev && !direct { return insert(ch) }
-    if let action { return act(action, lookup: lookup) }
+    if let ch = character, ch == conversionKey, !abbrev && !direct {
+      if !completesRule(ch) { operation = "sticky" }
+      return insert(ch)
+    }
+    if let action {
+      operation = action.rawValue
+      if action == .space {
+        if selecting || activityPending {
+          operation = "next"
+        } else if !abbrev && completesRule(" ") {
+          operation = "input"
+        } else if active && converting && !abbrev {
+          operation = "convert"
+        }
+      }
+      return act(action, lookup: lookup)
+    }
     if selecting, !settings.disabled.contains(specific), let ch = character,
       name == String(ch), let number = Int(name), chooseRow(number)
     {
+      operation = "row"
       return act(.enter, lookup: lookup)
     }
     if let ch = character { return insert(ch) }

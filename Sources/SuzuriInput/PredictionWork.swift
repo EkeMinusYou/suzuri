@@ -71,7 +71,9 @@ package final class PredictionWork {
     guard requested, let callback = deliver else { return }
     deadline?.cancel()
     if !response.provisional { deliver = nil }
+    var response = response
     if let started {
+      response.waitMS = (ProcessInfo.processInfo.systemUptime - started) * 1000
       Self.record(response, since: started)
       self.started = nil
     }
@@ -112,7 +114,8 @@ package final class PredictionWork {
     self.deliver = nil
     self.start()
     _ = finished.wait(timeout: .now() + .milliseconds(50))
-    let response = result.withLock { $0 } ?? fallback(allowUpdates: false)
+    var response = result.withLock { $0 } ?? fallback(allowUpdates: false)
+    response.waitMS = (ProcessInfo.processInfo.systemUptime - start) * 1000
     Self.record(response, since: start)
     return response
   }

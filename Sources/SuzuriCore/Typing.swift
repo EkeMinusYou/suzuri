@@ -33,11 +33,17 @@ struct TypingDeletion: Sendable {
 
 package struct TypingMetric: Sendable, Hashable {
   package enum Kind: String, Sendable {
+    case activity
     case kana, key, correction, within, across, completed, replaced, path, pathEdit
   }
   package let kind: Kind
   package let symbols: String
   package let bucket: Int
+  init(activity: String, value: Int = 0) {
+    kind = .activity
+    symbols = activity
+    bucket = value
+  }
   init(_ kind: Kind, _ ids: [Int], ms: Int = 0) {
     self.kind = kind
     symbols = ids.map(String.init).joined(separator: ".")
@@ -106,7 +112,7 @@ struct TypingRun: Sendable {
       self = TypingRun(layout: rules.layoutID, converting: converting)
     }
     let intervals = zip(times, times.dropFirst()).compactMap { $0.distance(to: $1) }
-    var metrics = [TypingMetric]()
+    var metrics = [TypingMetric(activity: "kanaCount", value: rule.reading.count)]
     if converting && rule.reading.count == 1 {
       metrics.append(.init(.completed, [rules.index(of: rule)]))
     }
