@@ -163,7 +163,7 @@ public struct Editor: Sendable {
   }
   public private(set) var context = ""
   private var adjacent = false
-  package private(set) var afterAbbreviation = false
+  private var afterAbbreviation = false
   package mutating func breakAdjacency() {
     typingRun = TypingRun()
     activity = InputActivity()
@@ -572,6 +572,7 @@ public struct Editor: Sendable {
   }
   public mutating func reconvert(_ selected: String, lookup: AbbreviationLookup? = nil) {
     guard !active, !selected.isEmpty, originalSelection == nil else { return }
+    breakAdjacency()
     converting = true
     previous = nil
     originalSelection = selected

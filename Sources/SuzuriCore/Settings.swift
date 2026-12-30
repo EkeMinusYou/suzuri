@@ -119,21 +119,22 @@ extension Editor {
   public mutating func key(
     _ name: String, character: Character?, settings: Settings, lookup: AbbreviationLookup? = nil
   ) -> [Effect] {
-    guard let timing, !registering else {
-      var ignored = ""
-      return route(
-        name, character: character, settings: settings, lookup: lookup, operation: &ignored)
-    }
-    let before = self
+    let before = timing != nil && !registering ? self : nil
     var operation = "input"
     let effects = route(
       name, character: character, settings: settings, lookup: lookup, operation: &operation)
-    let after = self
-    if let sample = activity.observe(
-      name, operation: operation, time: timing, before: before,
-      after: after, effects: effects)
-    {
-      addActivity(sample)
+    if let before, let timing = before.timing {
+      let after = self
+      if let sample = activity.observe(
+        name, operation: operation, time: timing, before: before,
+        after: after, effects: effects)
+      {
+        addActivity(sample)
+      }
+    }
+    // A key handed to the host may change the document or move the caret.
+    if direct || effects.contains(where: { if case .pass = $0 { true } else { false } }) {
+      breakAdjacency()
     }
     return effects
   }
