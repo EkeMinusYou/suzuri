@@ -19,8 +19,11 @@ check_property TISInputSourceID "$id"
 check_property InputMethodConnectionName "${id}_Connection"
 test -x "$binary"
 test -x "$app/Contents/MacOS/suzuri-dict"
-settings="$app/Contents/Helpers/SuzuriSettings.app/Contents/MacOS/SuzuriSettings"
+helper="$app/Contents/Helpers/SuzuriSettings.app"
+settings="$helper/Contents/MacOS/SuzuriSettings"
 test -x "$settings"
+icon=$(plutil -extract CFBundleIconFile raw "$helper/Contents/Info.plist")
+test -s "$helper/Contents/Resources/$icon"
 for file in "$settings" "$binary" "$library" "$app/Contents/MacOS/suzuri-dict"; do
   otool -L "$file" | awk 'NR>1 && $1 !~ /^(@executable_path|@rpath|\/System|\/usr\/lib)\// {print "Unexpected dependency: " $1; exit 1}'
 done
@@ -37,7 +40,7 @@ if [ -f "$terms" ]; then
   test "$(sqlite3 -readonly "$terms" 'SELECT EXISTS(SELECT 1 FROM annotations)')" = 1
 fi
 # Running a quarantined helper can prompt the desktop user even after notarization.
-for target in "$app" "$app/Contents/Helpers/SuzuriSettings.app" "$settings" "$binary"; do
+for target in "$app" "$helper" "$settings" "$binary"; do
   if xattr -p com.apple.quarantine "$target" >/dev/null 2>&1; then
     xcrun stapler validate "$app"
     spctl --assess --type execute --verbose=2 "$app"
