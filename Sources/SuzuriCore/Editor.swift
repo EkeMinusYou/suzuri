@@ -374,8 +374,12 @@ public struct Editor: Sendable {
     if !result.dictionary.isEmpty { dictionary = result.dictionary }
     choices = valid
     previewChoices = result.previewOnly
-    guard live && !readingOnly else { return }
-    if let first = valid.first { display.parts = first }
+    guard live && !readingOnly, let first = valid.first else { return }
+    // Deleting a generated character can leave the same reading. A fresh
+    // prediction can then restore the entire old text, even repeatedly.
+    // Keep the candidate available for Space without undoing the edit.
+    if let before = display.beforeDeletion, render(first).text.contains(before) { return }
+    display.parts = first
   }
   private func splitOkuri(_ parts: [Piece]) -> Okuri? {
     guard let start = input.okuriStart else { return nil }
@@ -676,6 +680,7 @@ public struct Editor: Sendable {
     guard let menu else { return }
     input.finishOkuri()
     display.parts = menu.preview
+    display.beforeDeletion = nil
     let selected = menu.selections
     input.select(selected, reason: .candidate)
     cursor = menu.target.upperBound
@@ -970,6 +975,7 @@ public struct Editor: Sendable {
       case .replace(let change, let measurable):
         deletion = !wasSelecting && measurable ? trackDeletion(change, rendered: rendered) : nil
         apply(change)
+        display.beforeDeletion = source?.0.text
         if !hasMarkedText { return [.clear] }
       case nil: break
       }

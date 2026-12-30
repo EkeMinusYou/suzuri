@@ -141,13 +141,16 @@ extension Piece {
 struct CompositionDisplay: Sendable {
   var parts = [Piece]()
   var exceptions = Set<Int>()
+  var beforeDeletion: String?
 
   mutating func prepend(_ event: Commit, offset: Int) {
+    beforeDeletion = nil
     parts = event.parts + parts.map { $0.shifted(by: offset) }
     exceptions = event.exceptions.union(exceptions.map { $0 + offset })
   }
 
   mutating func refresh(_ fresh: [Piece], after edit: CompositionEdit, live: Bool) {
+    beforeDeletion = nil
     exceptions = Set(exceptions.compactMap(edit.boundary))
     // Reuse only a prefix with the same reading and an intact stroke boundary.
     // A longer match or a carry rule can change the reading before the edit.

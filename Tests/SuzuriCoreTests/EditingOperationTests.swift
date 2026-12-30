@@ -35,6 +35,29 @@ struct EditingOperationTests {
     #expect(e.request?.pieces.filter(\.fixed).isEmpty == true)
   }
 
+  @Test(arguments: [Action.backspace, .delete])
+  func deletionRejectsRestoredPreviewButAllowsSelectionAndNewInput(action: Action) throws {
+    var e = Editor(rules: try Rules("ka,か"))
+    e.feed(":ka")
+    let initial = try #require(e.request)
+    let expanded = action == .backspace ? "か！" : "！か"
+    e.receive(Response([initial.pieces.merged(expanded)]), for: initial)
+    if action == .delete { _ = e.act(.home) }
+    _ = e.act(action)
+    let edited = try #require(e.request)
+    #expect(edited.reading == "か" && !edited.pieces.contains(where: \.fixed))
+    e.receive(Response([edited.pieces.merged(expanded), edited.pieces]), for: edited)
+    #expect(e.marked == "か")
+    var menu = e
+    _ = menu.act(.space)
+    #expect(menu.candidates.contains(expanded))
+    _ = e.act(.end)
+    e.feed("ka")
+    let next = try #require(e.request)
+    e.receive(Response([next.pieces.merged(expanded + "か")]), for: next)
+    #expect(e.marked == expanded + "か")
+  }
+
   @Test func automaticGapsInsideOnePredictionDoNotShiftDeletionTarget() throws {
     var e = Editor(rules: try Rules(""))
     e.feed(":あいうえおかきくけこ")

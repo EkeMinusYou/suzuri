@@ -123,6 +123,37 @@ private struct Harness {
   #expect(h.doc.body.string == "▽👩‍💻。h")
 }
 
+@MainActor @Test(arguments: ["‥", "…", "！！", "よ", "て"])
+func controlHDoesNotLoopOnExpandedPreview(suffix: String) throws {
+  var h = try Harness()
+  h.type(":どうして")
+  func predict(_ h: inout Harness) throws {
+    let request = try #require(h.editor.request)
+    var response = Converter().predict(
+      request,
+      model: { reading, _ in
+        reading == "どうして" ? reading + suffix : reading
+      })
+    response.previewOnly = true
+    response.hint = "どうしてき"
+    let pending = PendingUpdate(request: request, owner: DraftOwner(h.doc))
+    let delivery = try #require(pending.prepare(response, editor: &h.editor, to: h.doc))
+    _ = delivery.send(h.editor)
+  }
+  try predict(&h)
+  let text = "どうして" + suffix
+  try #require(h.doc.body.string == "▽" + text)
+  for count in 1...suffix.count + 1 {
+    let handled = h.key("h", code: 4, flags: .control)
+    try #require(handled)
+    let expected = "▽" + text.dropLast(count)
+    try #require(h.doc.body.string == expected)
+    #expect(h.editor.request?.reading == String(text.dropLast(count)))
+    try predict(&h)
+    try #require(h.doc.body.string == expected)
+  }
+}
+
 @MainActor @Test func lateDelivery() throws {
   var h = try Harness()
   h.type(":kyp")

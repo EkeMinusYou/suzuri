@@ -172,7 +172,11 @@ public struct Converter: Sendable {
     guard !hasLatin, parts.count > 1, !output.isEmpty else { return nil }
     var middle = parts[...]
     var text = output[...]
-    while middle.count > 1, let tail = middle.last, text.count > tail.reading.count,
+    // A prediction can repeat the final kana. Prefer the intact reading at
+    // the start so deleting the extra character keeps the last input rule.
+    let extendsReading = output.hasPrefix(parts.reading)
+    while !extendsReading, middle.count > 1, let tail = middle.last,
+      text.count > tail.reading.count,
       text.hasSuffix(tail.reading)
     {
       text = text.dropLast(tail.reading.count)
