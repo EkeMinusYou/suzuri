@@ -12,6 +12,7 @@ private final class Document: NSObject, IMKTextInput {
   var marked = missing
   var calls = [String]()
   var readable = true
+  var reads = [NSRange]()
   private func replace(_ value: Any?, _ replacement: NSRange) -> NSRange {
     let range = replacement != missing ? replacement : marked != missing ? marked : selection
     let text = (value as? NSAttributedString)?.string ?? (value as! String)
@@ -42,6 +43,7 @@ private final class Document: NSObject, IMKTextInput {
     return selection
   }
   func attributedSubstring(from range: NSRange) -> NSAttributedString? {
+    reads.append(range)
     guard readable, NSMaxRange(range) <= body.length else { return nil }
     return body.attributedSubstring(from: range)
   }
@@ -547,6 +549,54 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   #expect(editor.abbrev)
   #expect(press("backspace") == nil)
   #expect(editor.direct)
+}
+
+@MainActor @Test(arguments: ["", "\n", " ", "は"])
+func abbreviationOnlyFollowsVerifiedText(prefix: String) throws {
+  var h = try Harness()
+  h.type("ha")
+  h.doc.body.mutableString.setString(prefix)
+  h.doc.selection = NSRange(location: prefix.utf16.count, length: 0)
+  let boundary = CommitBoundary(h.doc)
+  let slash = try #require(InputKey(code: 44, flags: [], characters: "/", unmodified: "/"))
+  let adjacent = boundary?.matches(
+    h.doc, editor: h.editor, key: slash, settings: h.settings, secure: false)
+  if adjacent != true { h.editor.breakAdjacency() }
+  h.type("/GitHub")
+  h.key("\r", code: 36)
+  #expect(h.doc.body.string == prefix + (prefix == "は" ? " GitHub" : "GitHub"))
+  #expect(h.doc.reads.count == (prefix.isEmpty ? 0 : 1))
+}
+
+@MainActor @Test func spacingRequiresSameClientAndReadableBoundary() throws {
+  var h = try Harness()
+  h.type("ha")
+  let boundary = try #require(CommitBoundary(h.doc))
+  let kana = try #require(InputKey(code: 4, flags: [], characters: "h", unmodified: "h"))
+  let slash = try #require(InputKey(code: 44, flags: [], characters: "/", unmodified: "/"))
+  func adjacent(_ key: InputKey, secure: Bool = false) -> Bool {
+    boundary.matches(h.doc, editor: h.editor, key: key, settings: h.settings, secure: secure)
+  }
+  #expect(adjacent(kana))
+  #expect(!adjacent(slash, secure: true))
+  #expect(h.doc.reads.isEmpty)
+  let other = Document()
+  other.insertText("は", replacementRange: missing)
+  #expect(
+    !boundary.matches(other, editor: h.editor, key: slash, settings: h.settings, secure: false))
+  h.doc.readable = false
+  #expect(!adjacent(slash))
+  h.doc.readable = true
+  h.doc.selection = missing
+  #expect(CommitBoundary(h.doc) == nil)
+  #expect(!adjacent(slash))
+  h.doc.selection = NSRange(location: 1, length: 0)
+  h.type("/Swift")
+  h.key("\r", code: 36)
+  let english = try #require(CommitBoundary(h.doc))
+  #expect(english.matches(h.doc, editor: h.editor, key: kana, settings: h.settings, secure: false))
+  h.doc.body.mutableString.setString("は Swif\n")
+  #expect(!english.matches(h.doc, editor: h.editor, key: kana, settings: h.settings, secure: false))
 }
 
 @MainActor @Test func abbreviationSpacingAcrossCommits() throws {

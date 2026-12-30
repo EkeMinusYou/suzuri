@@ -163,7 +163,7 @@ public struct Editor: Sendable {
   }
   public private(set) var context = ""
   private var adjacent = false
-  private var afterAbbreviation = false
+  package private(set) var afterAbbreviation = false
   package mutating func breakAdjacency() {
     typingRun = TypingRun()
     activity = InputActivity()

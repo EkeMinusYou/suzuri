@@ -169,7 +169,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
   private var pendingSave: Task<Void, Never>?
   private var focused = false
   private var owner: DraftOwner?
-  private var lastCommitEnd: Int?
+  private var lastCommit: CommitBoundary?
   private lazy var preview = Preview()
   private var loader = SettingsLoader(
     folder: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
@@ -251,13 +251,18 @@ final class Controller: IMKInputController, @unchecked Sendable {
     guard revision == draft.revision else { return handled }
     owner = current
     if !handled {
-      lastCommitEnd = nil
+      lastCommit = nil
       editor.breakAdjacency()
     } else if current == nil, !effects.isEmpty {
-      let selection = input.selectedRange()
+      let inserted = effects.contains {
+        switch $0 {
+        case .commit, .verbatim: true
+        default: false
+        }
+      }
+      let boundary = inserted ? CommitBoundary(input) : nil
       guard revision == draft.revision else { return handled }
-      lastCommitEnd =
-        selection.length == 0 && selection.location != NSNotFound ? selection.location : nil
+      lastCommit = boundary
     }
     preview.show(editor, input, prior: prior, error: error)
     guard revision == draft.revision else { return handled }
@@ -315,25 +320,22 @@ final class Controller: IMKInputController, @unchecked Sendable {
         case .unavailable: break
         }
       }
-      if !editor.hasMarkedText {
-        refresh(input)
-        if let lastCommitEnd {
-          let revision = draft.revision
-          let selection = input.selectedRange()
-          guard revision == draft.revision else { return false }
-          if selection != NSRange(location: lastCommitEnd, length: 0) { editor.breakAdjacency() }
-        } else {
-          editor.breakAdjacency()
-        }
-      }
+      if !editor.hasMarkedText { refresh(input) }
       guard
         let key = InputKey(
           code: event.keyCode, flags: event.modifierFlags, characters: event.characters,
           unmodified: event.charactersIgnoringModifiers)
       else {
-        lastCommitEnd = nil
+        lastCommit = nil
         editor.breakAdjacency()
         return false
+      }
+      if !editor.hasMarkedText {
+        let revision = draft.revision
+        let adjacent = lastCommit?.matches(
+          input, editor: editor, key: key, settings: settings, secure: IsSecureEventInputEnabled())
+        guard revision == draft.revision else { return false }
+        if adjacent != true { editor.breakAdjacency() }
       }
       beginInput(input, event: event)
       let prior = editor
@@ -356,7 +358,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
     work?.cancel()
     work = nil
     owner = nil
-    lastCommitEnd = nil
+    lastCommit = nil
     editor = Editor(rules: settings.rules, app: editor.app, direct: editor.direct)
     preview.hide()
   }

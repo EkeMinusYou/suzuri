@@ -53,6 +53,42 @@ public struct InputKey {
   }
 }
 
+/// A cursor offset alone is not proof that the preceding commit is still
+/// present. Clients may report zero for every edit or reuse a field offset.
+@MainActor
+package struct CommitBoundary {
+  private let client: ObjectIdentifier
+  private let end: Int
+
+  package init?(_ input: IMKTextInput) {
+    let selection = input.selectedRange()
+    guard selection.length == 0, selection.location > 0, selection.location != NSNotFound else {
+      return nil
+    }
+    client = ObjectIdentifier(input as AnyObject)
+    end = selection.location
+  }
+
+  package func matches(
+    _ input: IMKTextInput, editor: Editor, key: InputKey, settings: Settings, secure: Bool
+  ) -> Bool {
+    guard client == ObjectIdentifier(input as AnyObject),
+      input.selectedRange() == NSRange(location: end, length: 0)
+    else { return false }
+
+    // Only consult the host at a possible cross-commit spacing boundary.
+    // Starting conversion can lead to an embedded abbreviation at its head.
+    let state = editor.direct ? "direct." : "idle."
+    let binding = settings.bindings[state + key.name] ?? settings.bindings[key.name]
+    guard editor.spacing,
+      editor.afterAbbreviation || binding == .abbrev || key.character == editor.conversionKey
+    else { return true }
+    guard !secure, let last = editor.context.last, last.utf16.count == 1 else { return false }
+    let previous = NSRange(location: end - 1, length: 1)
+    return input.attributedSubstring(from: previous)?.string == String(last)
+  }
+}
+
 /// IMK can dispatch a new key while a range query waits for the client.
 /// Never hold a mutable borrow of the live editor across that round trip.
 @MainActor
