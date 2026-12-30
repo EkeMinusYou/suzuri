@@ -14,24 +14,34 @@ private func sigmoid(_ x: Float) -> Float { 1 / (1 + expf(-x)) }
 
 private struct KV {
   var keys = [Vector](), values = [Vector]()
-  mutating func attention(_ q: Vector, _ k: Vector, _ v: Vector) -> Vector {
-    let pos = keys.count
-    func rotate(_ x: Vector) -> Vector {
-      var y = x
-      for j in stride(from: 0, to: 32, by: 2) {
-        let a = Float(pos) * powf(10000, -Float(j) / 32)
-        let c = cosf(a)
-        let s = sinf(a)
-        for i in stride(from: j, to: x.count, by: 32) {
-          y[i] = x[i] * c - x[i + 1] * s
-          y[i + 1] = x[i] * s + x[i + 1] * c
-        }
-      }
-      return y
+  // Every layer and attention head uses the same angles for a position.
+  private static let rotations: [[(Float, Float)]] = (0..<256).map { position in
+    (0..<16).map { i in
+      let angle = Float(position) * powf(10000, -Float(i * 2) / 32)
+      return (cosf(angle), sinf(angle))
     }
-    let query = rotate(q)
-    keys.append(rotate(k).map { Float(Float16($0)) })
+  }
+
+  private static func rotate(_ input: Vector, at position: Int) -> Vector {
+    var x = input
+    for (i, (c, s)) in rotations[position].enumerated() {
+      for j in stride(from: i * 2, to: x.count, by: 32) {
+        let a = x[j]
+        let b = x[j + 1]
+        x[j] = a * c - b * s
+        x[j + 1] = a * s + b * c
+      }
+    }
+    return x
+  }
+
+  mutating func append(_ k: Vector, _ v: Vector) {
+    keys.append(Self.rotate(k, at: keys.count).map { Float(Float16($0)) })
     values.append(v.map { Float(Float16($0)) })
+  }
+
+  func attention(_ queryVector: Vector) -> Vector {
+    let query = Self.rotate(queryVector, at: keys.count - 1)
     var result = Vector(repeating: 0, count: 256)
     for h in 0..<8 {
       let qi = h * 32
@@ -106,8 +116,10 @@ public final class Decoder {
         x = vDSP.multiply(norm(x), weight(stage + "_norm").values)
         let delta: Vector
         if stage == "attn" {
-          let a = cache[layer].attention(
-            weight("attn_q")(x), weight("attn_k")(x), weight("attn_v")(x))
+          cache[layer].append(weight("attn_k")(x), weight("attn_v")(x))
+          // For prompt tokens only the final layer's keys and values survive.
+          if !output && layer == cache.count - 1 { return [] }
+          let a = cache[layer].attention(weight("attn_q")(x))
           delta = weight("attn_output")(a)
         } else {
           let moe = [3, 5, 7].contains(layer)
@@ -124,7 +136,6 @@ public final class Decoder {
         }
       }
     }
-    if !output { return [] }
     var mean = Vector(repeating: 0, count: 256)
     for i in streams.indices { mean[i % 256] += streams[i] * 0.25 }
     return embedding(vDSP.multiply(norm(mean), model.tensors["output_norm"]!.values))
