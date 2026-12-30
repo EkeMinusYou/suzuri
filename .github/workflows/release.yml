@@ -1,0 +1,40 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Tag for a validation build
+        required: true
+        default: v0.1.0
+permissions:
+  contents: read
+concurrency:
+  group: release-suzuri
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      TAG: ${{ inputs.version || github.ref_name }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Set up native dependencies
+        run: |
+          swift --version
+          brew install pkgconf zstd
+          pkg-config --modversion libzstd
+      - name: Test and package the offline input method
+        run: Tools/release.sh "$TAG"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: suzuri-${{ github.sha }}-${{ github.run_attempt }}
+          path: .build/dist/*
+          if-no-files-found: error
+          retention-days: 7

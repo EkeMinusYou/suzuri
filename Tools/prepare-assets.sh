@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 mkdir -p .build
 fetch() {
   if [ ! -f ".build/$1" ]; then
-    curl --fail --location --silent --show-error "$2" -o ".build/$1.partial"
+    curl --retry 3 --fail --location --silent --show-error "$2" -o ".build/$1.partial"
     mv ".build/$1.partial" ".build/$1"
   fi
   echo "$3  .build/$1" | shasum -a 256 -c -

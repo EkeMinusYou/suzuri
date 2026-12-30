@@ -46,6 +46,13 @@ mkdir -p "$helper/Contents/MacOS"
 cp Resources/Settings.plist "$helper/Contents/Info.plist"
 cp .build/release/SuzuriSettings "$helper/Contents/MacOS/"
 install_name_tool -change "$dependency" @executable_path/../../../../Frameworks/libzstd.1.dylib "$helper/Contents/MacOS/SuzuriSettings"
+if [[ -n "${SUZURI_VERSION:-}" ]]; then
+  for plist in "$root/Contents/Info.plist" "$helper/Contents/Info.plist"; do
+    plutil -replace CFBundleShortVersionString -string "$SUZURI_VERSION" "$plist"
+    plutil -replace CFBundleVersion -string "${GITHUB_RUN_NUMBER:-1}" "$plist"
+    plutil -insert LSMinimumSystemVersion -string "26.0" "$plist"
+  done
+fi
 codesign --force --sign - "$library"
 codesign --force --sign - "$helper"
 codesign --force --sign - "$root/Contents/MacOS/suzuri-dict"
