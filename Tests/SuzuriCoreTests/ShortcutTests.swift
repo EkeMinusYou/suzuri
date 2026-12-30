@@ -82,7 +82,8 @@ private func sampleReport(_ values: [(String, String, Int)], days: Int = 3) -> T
   let list = ShortcutAdvisor(report, state: state, environment: env, settings: env.settings)
   let tip = try #require(list.suggestions.first)
   #expect(!tip.isNew && tip.saved == 180 && tip.already == 30 && tip.uses == 120)
-  state.dismissed[env.settings.rules.layoutID + ":です"] = Date().addingTimeInterval(60)
+  state.dismissed[AdvisorState.dismissalID(env.settings.rules.layoutID, "です")] = Date()
+    .addingTimeInterval(60)
   #expect(
     ShortcutAdvisor(report, state: state, environment: env, settings: env.settings).suggestions
       .isEmpty)
@@ -129,4 +130,44 @@ private func sampleReport(_ values: [(String, String, Int)], days: Int = 3) -> T
     let profile = KeyboardProfile(shape)
     #expect(profile.valid && profile.positions.count == profile.rows.joined().count)
   }
+}
+
+@Test func advisorRemembersDistinctProfilesAndSeparatesStatistics() throws {
+  let env = try ShortcutEnvironment(source: source)
+  var state = AdvisorState()
+  let initial = try state.resolved(env, using: []).rules.layoutID
+  var keyboard = KeyboardProfile(.split, confirmed: true)
+  state.select(keyboard)
+  let split = try state.resolved(env, using: []).rules.layoutID
+  #expect(initial != split)
+  keyboard.rows[1] = "qwertyuiop".reversed().map(String.init).joined()
+  state.select(keyboard)
+  #expect(try state.resolved(env, using: []).rules.layoutID != split)
+  state.select(state.profiles[0])
+  #expect(state.profiles.count == 2)
+  #expect(try state.resolved(env, using: []).rules.layoutID == split)
+}
+
+@Test func advisorChecksConfiguredRulesWhenProvided() throws {
+  guard let path = ProcessInfo.processInfo.environment["SUZURI_RULES"] else { return }
+  let env = try ShortcutEnvironment(source: String(contentsOfFile: path, encoding: .utf8))
+  let candidates = env.available.prefix(3).map { Shortcut($0, "かな") }
+  let checked = try env.checked(candidates)
+  for item in candidates { #expect(ShortcutEnvironment.replays(item, settings: checked)) }
+}
+
+@Test func advisorRequiresSavingsOnBothHeldOutDays() throws {
+  let env = try ShortcutEnvironment(source: source + "ma,ま\nru,る")
+  var state = AdvisorState()
+  state.policy = .ambitious
+  var report = sampleReport([("です", "desu", 30), ("まる", "maru", 25)], days: 7)
+  report.paths["です"]?["desu"]?.daily[1] = nil
+  #expect(
+    ShortcutAdvisor(report, state: state, environment: env, settings: env.settings).combined.isEmpty
+  )
+  let recent = report.paths["まる"]!["maru"]!.daily.filter { $0.key < 2 }
+  report.paths["です"]?["desu"]?.daily = recent
+  #expect(
+    ShortcutAdvisor(report, state: state, environment: env, settings: env.settings).combined.isEmpty
+  )
 }

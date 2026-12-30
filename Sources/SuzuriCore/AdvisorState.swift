@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 package struct AdvisorState: Codable, Sendable {
@@ -20,6 +21,15 @@ package struct AdvisorState: Codable, Sendable {
     for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("Suzuri/advisor.json")
   package var profile = KeyboardProfile()
+  package private(set) var profiles = [KeyboardProfile]()
+  package mutating func select(_ value: KeyboardProfile) {
+    profile = value
+    if value.confirmed && !profiles.contains(value) { profiles.append(value) }
+  }
+
+  package static func dismissalID(_ layout: String, _ reading: String) -> String {
+    Data(SHA256.hash(data: Data((layout + ":" + reading).utf8))).base64EncodedString()
+  }
   package var policy = Policy.conservative
   package private(set) var batches = [Batch]()
   package var dismissed = [String: Date]()
@@ -30,7 +40,9 @@ package struct AdvisorState: Codable, Sendable {
   package static func load(from url: URL = file) throws -> Self {
     do {
       let state = try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
-      guard state.profile.valid else { throw AdvisorError.invalid }
+      guard state.profile.valid, state.profiles.allSatisfy(\.valid) else {
+        throw AdvisorError.invalid
+      }
       return state
     } catch CocoaError.fileReadNoSuchFile { return Self() }
   }

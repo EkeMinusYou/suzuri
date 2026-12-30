@@ -61,7 +61,7 @@ package struct ShortcutAdvisor: Sendable {
       let savings = paths.reduce(0) { $0 + max(0, $1.key.count - best.count) * $1.value.count }
       var choice = best
       var extra = 0
-      if best.count > 2, reading.count > 1 {
+      if best.count > 2, reading.count > 1, paths.keys.allSatisfy({ $0.count > 2 }) {
         // Prefer familiar characters and measured transitions. Never infer a typing time
         // from key distance or score an unseen sequence as a measured improvement.
         func cost(_ key: String) -> Int {
@@ -76,12 +76,14 @@ package struct ShortcutAdvisor: Sendable {
           return ms + edits - initials - familiar
         }
         if let free = slots.filter({ !used.contains($0) }).min(by: { cost($0) < cost($1) }) {
-          extra = (best.count - 2) * count
+          extra = paths.reduce(0) {
+            $0 + max(0, min($1.key.count, best.count) - 2) * $1.value.count
+          }
           choice = free
         }
       }
       let shortcut = Shortcut(choice, reading)
-      let id = settings.rules.layoutID + ":" + reading
+      let id = AdvisorState.dismissalID(settings.rules.layoutID, reading)
       guard savings + extra > 0, state.dismissed[id] ?? .distantPast <= now else { continue }
       let measured = pairs[choice].flatMap { $0.count >= 30 ? $0.median : nil }
       let score =
@@ -106,16 +108,27 @@ package struct ShortcutAdvisor: Sendable {
       if suggestions.count == 3 { break }
     }
     if allowGroup {
-      // Only combine disjoint readings. No occurrence can contribute to two savings estimates.
-      for advice in suggestions where advice.isNew {
+      // Use only earlier days to select the group. Pair histograms and correction
+      // totals span the entire period, so they cannot enter this ranking.
+      var training = TypingReport()
+      training.days = report.days - holdout.count
+      training.rows = report.rows
+      training.paths = report.paths.mapValues { routes in
+        routes.mapValues { path in
+          var subset = path
+          subset.daily = path.daily.filter { !holdout.contains($0.key) }
+          return subset
+        }.filter { $0.value.count > 0 }
+      }
+      var policy = state
+      policy.policy = .balanced
+      let shortlist = Self(training, state: policy, environment: env, settings: settings, now: now)
+      for advice in shortlist.suggestions where advice.isNew {
         let item = advice.shortcut
         guard let paths = report.paths[item.reading],
           !combined.contains(where: { Self.overlap($0.reading, item.reading) })
         else { continue }
-        let training = paths.values.reduce(0) { n, path in
-          n + path.daily.filter { !holdout.contains($0.key) }.values.reduce(0) { $0 + $1.count }
-        }
-        guard training >= 20,
+        guard
           holdout.allSatisfy({ day in
             paths.contains {
               $0.key.count > item.keys.count && ($0.value.daily[day]?.count ?? 0) > 0

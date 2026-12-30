@@ -106,7 +106,11 @@ final class Controller: IMKInputController, @unchecked Sendable {
     let menu = NSMenu()
     menu.addItem(withTitle: "Suzuri 設定…", action: #selector(openPreferences), keyEquivalent: "")
     if let state = try? AdvisorState.load(), let trial = state.trial {
-      let label = trial.expires > Date() ? "短縮入力を試用中" : "短縮入力の試用終了"
+      let running = (try? ShortcutEnvironment(folder: ShortcutEnvironment.folder)).map { env in
+        let active = state.active(env)
+        return active.last?.id == trial.id && (try? state.resolved(env, using: active)) != nil
+      } ?? false
+      let label = running ? "短縮入力を試用中" : "短縮入力の試用停止中"
       menu.addItem(
         withTitle: label + "（" + trial.additions.map(\.keys).joined(separator: "・") + "）",
         action: nil, keyEquivalent: ""
