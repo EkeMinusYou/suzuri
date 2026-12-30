@@ -586,9 +586,12 @@ public struct Editor: Sendable {
   public mutating func blur() -> [Effect] {
     let events = commit()
     previous = nil
+    discardContext()
+    return events
+  }
+  package mutating func discardContext() {
     context = ""
     breakAdjacency()
-    return events
   }
   func completesRule(_ ch: Character) -> Bool {
     !selecting && !abbrev && input.completes(ch, rules: rules)

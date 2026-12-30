@@ -62,6 +62,7 @@ public final class Store {
     }
     db = handle
     generation = ""
+    try restrictLocalFile(url)
     sqlite3_busy_timeout(db, 300)
     try run("PRAGMA secure_delete=ON")
     try run("CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, block BLOB NOT NULL)")

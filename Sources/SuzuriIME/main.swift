@@ -189,25 +189,26 @@ final class Controller: IMKInputController, @unchecked Sendable {
     editor.autoCommit = settings.autoCommit
     editor.spacing = settings.spacing
   }
-  private func beginStatistics(_ input: IMKTextInput, event: NSEvent? = nil) {
-    let token = TypingRecorder.shared.token
-    let enabled =
-      token != nil && loader.diagnostic == nil && settings.learning && !editor.app.isEmpty
-      && !editor.registering && event?.isARepeat != true && !IsSecureEventInputEnabled()
-      && input.bundleIdentifier() == editor.app
-    editor.beginTypingEvent(at: event?.timestamp ?? 0, token: enabled ? token : nil)
+  private func beginInput(_ input: IMKTextInput, event: NSEvent? = nil) {
+    draft.beginInput(
+      app: input.bundleIdentifier(), secure: IsSecureEventInputEnabled(),
+      learning: settings.learning && loader.diagnostic == nil,
+      token: event?.isARepeat == true ? nil : TypingRecorder.shared.token,
+      at: event?.timestamp ?? 0)
   }
   private func save(_ events: [Effect]) {
+    let enabled = draft.finishInput(events)
     let samples = editor.takeTypingSamples()
-    if !samples.isEmpty { TypingRecorder.shared.append(samples, layout: settings.rules.layoutID) }
+    if enabled && !samples.isEmpty {
+      TypingRecorder.shared.append(samples, layout: settings.rules.layoutID)
+    }
     guard
       events.contains(where: {
-        if case .commit = $0 { return true }
+        if case .commit = $0 { return enabled }
         if case .undo = $0 { return true }
         return false
       })
     else { return }
-    let enabled = settings.learning
     let previous = pendingSave
     pendingSave = Task {
       await previous?.value
@@ -307,7 +308,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
         switch owner.status(in: input) {
         case .ended: abandon()
         case .outside:
-          beginStatistics(input)
+          beginInput(input)
           let events = editor.commit()
           _ = update(input, events)
         case .current: canDefer = true
@@ -334,7 +335,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
         editor.breakAdjacency()
         return false
       }
-      beginStatistics(input, event: event)
+      beginInput(input, event: event)
       let prior = editor
       let config = settings
       if editor.registering, key.name == "ctrl-y" {
@@ -367,7 +368,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
         abandon()
         return
       }
-      beginStatistics(target)
+      beginInput(target)
       let effects = editor.commit()
       _ = update(target, effects)
     }
@@ -377,7 +378,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
     MainActor.assumeIsolated {
       work?.cancel()
       if let target = (source as? IMKTextInput) ?? client(), owner?.status(in: target) != .ended {
-        beginStatistics(target)
+        beginInput(target)
         let effects = editor.blur()
         save(effects)
         let delivery = draft.prepare { snapshot in

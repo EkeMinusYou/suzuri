@@ -742,3 +742,36 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   #expect(h.doc.marked == missing && !h.editor.hasMarkedText)
   #expect(h.editor.context.isEmpty)
 }
+
+@MainActor @Test func privateDraftStaysUnrecordedThroughCommitAndUndo() throws {
+  let rules = try Rules("ka,か")
+  let settings = Settings(rules: rules)
+  for (app, secure, learning) in [
+    ("test" as String?, true, true), (nil, false, true), ("other", false, true),
+    ("test", false, false),
+  ] {
+    let draft = DraftState(Editor(rules: rules, app: "test"))
+    draft.beginInput(app: "test", secure: false, learning: true, token: "on", at: 1)
+    _ = draft.editor.type(":")
+    draft.beginInput(app: app, secure: secure, learning: learning, token: "on", at: 2)
+    _ = draft.editor.key("k", character: "k", settings: settings)
+    draft.beginInput(app: "test", secure: false, learning: true, token: "on", at: 3)
+    _ = draft.editor.key("a", character: "a", settings: settings)
+    let commit = draft.editor.commit()
+    #expect(!draft.finishInput(commit))
+    #expect(draft.editor.takeTypingSamples().isEmpty)
+    draft.beginInput(app: "test", secure: false, learning: true, token: "on", at: 4)
+    let undo = draft.editor.act(.undo)
+    #expect(!draft.finishInput(undo))
+    #expect(draft.editor.marked == "か")
+    draft.beginInput(app: "test", secure: false, learning: true, token: "on", at: 5)
+    let again = draft.editor.commit()
+    #expect(!draft.finishInput(again))
+    draft.beginInput(app: "test", secure: false, learning: true, token: nil, at: 6)
+    #expect(draft.editor.context.isEmpty)
+    _ = draft.editor.type(":")
+    _ = draft.editor.type("あ")
+    let fresh = draft.editor.commit()
+    #expect(draft.finishInput(fresh))
+  }
+}

@@ -23,6 +23,7 @@ package struct LocalOptions: Codable, Sendable {
       at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
       attributes: [.posixPermissions: 0o700])
     try JSONEncoder().encode(self).write(to: url, options: .atomic)
+    try restrictLocalFile(url)
   }
 }
 

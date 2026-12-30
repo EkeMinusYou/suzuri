@@ -61,6 +61,35 @@ package final class DraftState {
   package var editor: Editor { didSet { revision &+= 1 } }
   package init(_ editor: Editor) { self.editor = editor }
 
+  private var recordable = true
+  private var privateCommit: UUID?
+
+  package func beginInput(
+    app: String?, secure: Bool, learning: Bool, token: String?, at time: Double
+  ) {
+    // A protected draft stays private even if secure input ends before Return.
+    let trusted = !secure && !editor.app.isEmpty && app == editor.app
+    let allowed = trusted && learning && (recordable || !editor.hasMarkedText)
+    // Do not use a protected suffix as context for the next learned entry.
+    if allowed && !recordable { editor.discardContext() }
+    recordable = allowed
+    editor.beginTypingEvent(at: time, token: recordable && !editor.registering ? token : nil)
+  }
+
+  package func finishInput(_ effects: [Effect]) -> Bool {
+    // Undo can bring a protected commit back into a new composition.
+    for effect in effects {
+      switch effect {
+      case .commit(let entry):
+        privateCommit = recordable ? nil : entry.id
+      case .undo(let id, _) where id == privateCommit:
+        recordable = false
+      default: break
+      }
+    }
+    return recordable
+  }
+
   package func prepare(_ operation: (inout Editor) -> InputBridge?) -> InputBridge? {
     let initial = revision
     var snapshot = editor

@@ -64,6 +64,7 @@ package struct AdvisorState: Codable, Sendable {
     next.revision = UUID()
     next.dismissed = dismissed.filter { $0.value > Date() }
     try JSONEncoder().encode(next).write(to: url, options: .atomic)
+    try restrictLocalFile(url)
     self = next
   }
 

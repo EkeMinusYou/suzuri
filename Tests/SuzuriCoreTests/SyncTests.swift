@@ -57,3 +57,27 @@ import Testing
   #expect(try !String(contentsOf: configA, encoding: .utf8).contains("other"))
   #expect(try String(contentsOf: configB, encoding: .utf8).contains("other"))
 }
+
+@Test func localDataFilesAreOwnerOnly() throws {
+  let files = FileManager.default
+  let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try files.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? files.removeItem(at: root) }
+  let history = root.appendingPathComponent("history.sqlite")
+  let options = root.appendingPathComponent("preferences.json")
+  let advisor = root.appendingPathComponent("advisor.json")
+  func permissions(_ file: URL) throws -> Int {
+    let attributes = try files.attributesOfItem(atPath: file.path)
+    return try #require(attributes[.posixPermissions] as? Int)
+  }
+  try Store(url: history).setTypingEnabled(true)
+  #expect(try permissions(history) == 0o600)
+  try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: history.path)
+  #expect(try Store(url: history).typingToken() != nil)
+  try LocalOptions().save(to: options)
+  var state = AdvisorState()
+  try state.save(to: advisor)
+  for file in [history, options, advisor] {
+    #expect(try permissions(file) == 0o600)
+  }
+}
