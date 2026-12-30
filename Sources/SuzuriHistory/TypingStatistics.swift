@@ -170,6 +170,10 @@ extension Store {
       guard let first = text.first else { return }
       switch kind {
       case .completed, .replaced, .path, .pathEdit, .activity: break
+      case .choice:
+        report.activity.readings[text, default: .init()].total += n
+        if bucket > 0 { report.activity.readings[text, default: .init()].changes += n }
+      case .boundary: report.activity.readings[text, default: .init()].boundaries += n
       case .kana: report.sequences[text] = n
       case .key: report.keys[first] = n
       case .correction: report.corrections[first] = n
@@ -200,6 +204,17 @@ extension Store {
           day: today - date, ms: ms, count: n, correction: column(row, 1) == "pathEdit")
       }
     }
+    try run(
+      """
+      SELECT day,symbols,SUM(n) FROM typing_metrics
+      WHERE layout=? AND day<=?\(mode) AND kind='activity'
+        AND symbols IN ('first','rank','boundary','fallback','menu')
+      GROUP BY day,symbols
+      """, [rules.layoutID, String(today)]
+    ) { row in
+      guard let date = Int(column(row, 0)), let count = Int(column(row, 2)) else { return }
+      report.activity.days[today - date, default: [:]][column(row, 1)] = count
+    }
     report.days = report.daily.count
     report.rows = rows.values.sorted { $0.id < $1.id }
     return report
@@ -222,6 +237,7 @@ package struct KeyPair: Sendable {
     package let count: Int
     package let median: Int
     package let p90: Int
+    package let p95: Int
     init(_ values: [Int: Int]) {
       let n = values.values.reduce(0, +)
       let sorted = values.sorted { $0.key < $1.key }
@@ -236,6 +252,7 @@ package struct KeyPair: Sendable {
       count = n
       median = percentile(50)
       p90 = percentile(90)
+      p95 = percentile(95)
     }
   }
 }
@@ -303,6 +320,13 @@ package struct PathStats: Sendable {
 }
 
 package struct ActivityReport: Sendable {
+  package struct Reading: Sendable {
+    package var total = 0
+    package var changes = 0
+    package var boundaries = 0
+  }
+  package var readings = [String: Reading]()
+  package var days = [Int: [String: Int]]()
   package var keys = [String: Int]()
   package var actions = [String: [String: Int]]()
   package var pairs = [String: KeyPair]()

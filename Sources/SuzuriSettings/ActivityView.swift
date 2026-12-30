@@ -79,7 +79,7 @@ struct ActivityView: View {
     let commits = data.count("commit")
     let menus = data.count("menu")
     let ranks = data.count("rank")
-    let changed = data.sum("rank") - ranks
+    let aborted = data.count("aborted")
     line("総打鍵数 / 操作キーの割合", "\(data.total) 打鍵  ·  " + ratio(data.controls, data.total))
     line(
       "1かな / 確定1文字あたりの打鍵",
@@ -90,10 +90,11 @@ struct ActivityView: View {
     forTime("duration", "変換開始から確定まで")
     line("変換範囲の確定 / 一覧を開かず確定", "\(commits) 回  ·  " + ratio(data.count("withoutMenu"), commits))
     line("文節伸縮あり / 取消操作", ratio(data.count("boundary"), commits) + "  ·  \(data.count("cancel")) 回")
+    line("未確定で終了した割合", ratio(aborted, commits + aborted))
     line("辞書登録開始", "\(data.count("register")) 回")
     Divider()
     Text("候補の採用状況").font(.headline)
-    line("候補一覧から確定 / 平均選択順位", "\(menus) 回  ·  " + ratio(changed + ranks, ranks, percent: false))
+    line("候補一覧から確定 / 平均選択順位", "\(menus) 回  ·  " + ratio(data.sum("rank"), ranks, percent: false))
     line(
       "第一候補 / 別候補",
       ratio(data.count("first"), ranks) + " / " + ratio(ranks - data.count("first"), ranks))
@@ -103,11 +104,27 @@ struct ActivityView: View {
     line("Zenz 評価首位 / 辞書首位と一致", "\(data.count("modelHit")) 回 / \(data.count("dictionaryHit")) 回")
     line("個人化した候補を採用 / 元の首位に変更", "\(data.count("learnedHit")) 回 / \(data.count("learnedMiss")) 回")
     forTime("wait", "候補待ち")
+    Divider()
+    Text("日別の第一候補採用率と Zenz 未使用率").font(.headline)
+    ForEach(data.days.keys.sorted(), id: \.self) { delta in
+      let d = data.days[delta] ?? [:]
+      line(
+        delta == 0 ? "今日" : "\(delta)日前",
+        ratio(d["first"] ?? 0, d["rank"] ?? 0) + " / " + ratio(d["fallback"] ?? 0, d["menu"] ?? 0))
+    }
+    Text("候補変更・文節修正のあった読み（4かなまで）").font(.headline)
+    ForEach(
+      data.readings.filter { $0.value.changes + $0.value.boundaries > 0 }.sorted {
+        $0.value.changes + $0.value.boundaries > $1.value.changes + $1.value.boundaries
+      }.prefix(30), id: \.key
+    ) { k, v in
+      line(k, "別候補 \(v.changes) / \(v.total) 回  ·  伸縮 \(v.boundaries) 回")
+    }
     Text("順位は文全体を選択した場合のみ。採用率は正解率とは異なります。").font(.caption)
   }
   private func forTime(_ key: String, _ title: String) -> some View {
     let v = data.distribution(key)
-    return line(title, v.count == 0 ? "—" : "中央値 \(v.median) ms  ·  P90 \(v.p90) ms")
+    return line(title, v.count == 0 ? "—" : "中央値 \(v.median) ms  ·  P95 \(v.p95) ms")
   }
   @ViewBuilder private var keyboard: some View {
     let report = data.physical.report

@@ -70,6 +70,14 @@ struct InputActivity: Sendable {
     if !before.selecting && (after.selecting || after.activityPending) { menu = true }
     if after.registering { add("register") }
     if action == "cancel" && before.converting { add("cancel") }
+    if before.converting && !after.converting
+      && !effects.contains(where: {
+        if case .commit = $0 { return true }
+        return false
+      })
+    {
+      add("aborted")
+    }
     for event in effects {
       switch event {
       case .verbatim(let text):
@@ -88,6 +96,16 @@ struct InputActivity: Sendable {
         if entry.adjustedBoundary { add("boundary") }
         if menu {
           add("menu")
+          let reading = entry.parts.reading
+          if (1...4).contains(reading.count), !entry.parts.contains(where: \.fixed),
+            reading.allSatisfy({ ("ぁ"..."ゖ").contains($0) && before.rules.alphabet.contains($0) })
+          {
+            let ids = reading.map { before.rules.symbolID($0) }
+            if let rank = entry.selectedRank {
+              metrics.append(.init(.choice, ids, ms: rank == 1 ? 0 : 10))
+            }
+            if entry.adjustedBoundary { metrics.append(.init(.boundary, ids)) }
+          }
           if let rank = entry.selectedRank {
             add("rank", rank)
             if rank == 1 { add("first") }
@@ -97,7 +115,7 @@ struct InputActivity: Sendable {
           add(model ? "model" : "fallback")
           if priority { add("priority") }
           let surface = entry.parts.surface
-          if let leader, surface == leader { add("modelHit") }
+          if model, let leader, surface == leader { add("modelHit") }
           if let dictionary, surface == dictionary { add("dictionaryHit") }
           if let leader, priority, before.activityWhole, leader != before.candidates.first {
             if entry.selectedRank == 1 {

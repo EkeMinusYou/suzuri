@@ -288,6 +288,7 @@ private func metrics(_ rules: Rules, _ samples: [TypingSample]) throws -> Typing
   #expect(a.frequency("direct") == 1 && a.frequency("japanese") == 1)
   #expect(a.frequency("input") == 4)
   #expect(a.sum("rank") == 2 && a.count("menu") == 1)
+  #expect(a.readings["か"]?.changes == 1 && a.days[0]?["rank"] == 1)
   #expect(a.keys["p"] == nil && a.keys["q"] == nil)
   #expect(a.pairs["shift-; → k"]?.distribution(across: nil).median == 80)
   #expect(a.total == 12 && report.strokes == 2)

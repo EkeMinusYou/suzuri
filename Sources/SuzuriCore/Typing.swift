@@ -33,7 +33,7 @@ struct TypingDeletion: Sendable {
 
 package struct TypingMetric: Sendable, Hashable {
   package enum Kind: String, Sendable {
-    case activity
+    case activity, choice, boundary
     case kana, key, correction, within, across, completed, replaced, path, pathEdit
   }
   package let kind: Kind
