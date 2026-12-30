@@ -696,3 +696,18 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   last.cancel()
   #expect(!last.matches(sameText))
 }
+
+@MainActor @Test func reconversionRestoresHostSelectionAfterEditing() throws {
+  var h = try Harness()
+  h.doc.insertText("👩‍💻今日。", replacementRange: missing)
+  h.doc.selection = NSRange(location: "👩‍💻".utf16.count, length: 2)
+  h.editor.dictionary = ["きょう": ["今日", "京"]]
+  h.key("/", flags: .control)
+  h.key("", code: 51)
+  #expect(h.doc.body.string == "👩‍💻▽今。")
+  h.type("ha")
+  h.key("", code: 53)
+  #expect(h.doc.body.string == "👩‍💻今日。")
+  #expect(h.doc.marked == missing && !h.editor.hasMarkedText)
+  #expect(h.editor.context.isEmpty)
+}

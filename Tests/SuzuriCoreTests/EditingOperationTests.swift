@@ -60,4 +60,46 @@ struct EditingOperationTests {
     _ = e.act(.backspace)
     #expect(e.marked == "か" && e.cursor == 1)
   }
+
+  @Test func cancelledAbbreviationRestoresOriginalRuleAndCursor() throws {
+    var e = Editor(rules: try Rules("ab,あいうえ"))
+    e.feed(":ab")
+    _ = e.act(.left)
+    let before = try #require(e.request)
+    e.feed("/A")
+    _ = e.act(.complete) { _ in ["ABC", "ABD"] }
+    #expect(e.marked == "あい ABC うえ")
+    _ = e.act(.cancel)
+    #expect(e.raw == "ab" && e.cursor == 1 && e.caret == 2)
+    #expect(e.request?.pieces == before.pieces && !e.isCurrent(before))
+    e.feed("/B")
+    _ = e.act(.enter)
+    #expect(e.request?.pieces.filter(\.fixed).surface == "B")
+    _ = e.act(.enter)
+    _ = e.act(.undo)
+    #expect(e.marked == "あい B うえ")
+    #expect(e.request?.pieces.filter(\.fixed).surface == "B")
+  }
+
+  @Test func completionCannotReplaceEmbeddedLiterals() throws {
+    var e = try editor()
+    e.feed("ha/ABC")
+    _ = e.act(.enter)
+    e.feed("ha")
+    let original = try #require(e.request)
+    _ = e.act(.complete) { _ in ["はい"] }
+    #expect(e.request?.pieces == original.pieces)
+    #expect(e.marked == "は ABC は")
+  }
+
+  @Test func completionAndUndoDoNotReinterpretGeneratedKana() throws {
+    var e = Editor(rules: try Rules("fu,ふ\nり,れ"))
+    e.feed(":fu")
+    _ = e.act(.complete) { _ in ["ふりん"] }
+    _ = e.act(.enter)
+    _ = e.act(.undo)
+    _ = e.act(.backspace)
+    let job = try #require(e.request)
+    #expect(job.reading == "ふり" && job.pieces.filter(\.fixed).isEmpty)
+  }
 }

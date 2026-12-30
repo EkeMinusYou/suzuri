@@ -5,7 +5,6 @@ struct CandidateSession: Sendable {
   var whole: Bool
   var before: [Piece] = []
   var after: [Piece] = []
-  var originalSelection: String?
   var needsPrediction = false
   var preview: [Piece] { before + options[index] + after }
   var priorSelections = [Piece]()
@@ -100,7 +99,7 @@ struct CandidateSession: Sendable {
     return CandidateSession(
       target: range, options: build(slice(range)),
       whole: false, before: slice(0..<range.lowerBound),
-      after: slice(range.upperBound..<input.strokes.count), originalSelection: originalSelection,
+      after: slice(range.upperBound..<input.strokes.count),
       priorSelections: selections,
       adjustedBoundary: adjustedBoundary || action == .shorten || action == .extend)
   }

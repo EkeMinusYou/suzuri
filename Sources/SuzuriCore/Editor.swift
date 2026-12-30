@@ -211,6 +211,9 @@ public struct Editor: Sendable {
   }
   private var choices = [[Piece]]()
   private var previewChoices = false
+  // The host selection belongs to the entire reconversion, including edits
+  // made after the first menu has been dismissed.
+  private var originalSelection: String?
   private var candidateSession: CandidateSession?
   private var menu: CandidateSession? { activityPending ? nil : candidateSession }
 
@@ -454,6 +457,7 @@ public struct Editor: Sendable {
 
   private mutating func clear() {
     removal = nil
+    originalSelection = nil
     session = UUID()
     converting = false
     input = Composition()
@@ -542,13 +546,17 @@ public struct Editor: Sendable {
     return [.commit(event)]
   }
   public mutating func reconvert(_ selected: String, lookup: AbbreviationLookup? = nil) {
-    guard !active, !selected.isEmpty else { return }
+    guard !active, !selected.isEmpty, originalSelection == nil else { return }
     converting = true
+    previous = nil
+    originalSelection = selected
     let readings =
-      lookup?(.init(key: selected, app: app, session: session, operation: .reverse)) ?? []
+      lookup?(.init(key: selected, app: app, session: session, operation: .reverse))?.filter {
+        !$0.isEmpty
+      } ?? []
     let reading =
       readings.first ?? dictionary.keys.sorted().first {
-        dictionary[$0]?.contains(selected) == true
+        !$0.isEmpty && dictionary[$0]?.contains(selected) == true
       }
       ?? (selected.applyingTransform(.hiraganaToKatakana, reverse: true) ?? selected)
     if let lookup {
@@ -562,8 +570,6 @@ public struct Editor: Sendable {
     display.parts = parsed().merged(selected)
     candidateSession = CandidateSession(
       target: 0..<strokes.count, options: options(display.parts, whole: true), whole: true)
-    candidateSession?.originalSelection = selected
-    candidateSession?.needsPrediction = false
   }
   public mutating func blur() -> [Effect] {
     let events = commit()
@@ -717,7 +723,10 @@ public struct Editor: Sendable {
       return []
     }
     if action == .complete || action == .previousCompletion, !selecting, converting || abbrev {
-      guard input.okuriStart == nil, !input.hasSelections else { return abbrev ? [] : [.pass] }
+      guard input.okuriStart == nil else { return abbrev ? [] : [.pass] }
+      if !abbrev && (input.hasSelections || strokes.contains(where: { $0.kind == .literal })) {
+        return [.pass]
+      }
       let range = abbreviationRange ?? 0..<strokes.count
       guard !range.isEmpty else { return [] }
       let keys: [String]
@@ -818,6 +827,10 @@ public struct Editor: Sendable {
       return []
     }
     if direct { return [.pass] }
+    if action == .cancel, let originalSelection {
+      clear()
+      return [.restoreSelection(originalSelection)]
+    }
     if converting && !active && !abbrev {
       switch action {
       case .cancel, .backspace, .delete, .enter:
@@ -879,13 +892,11 @@ public struct Editor: Sendable {
       manual = event.manual || manual
       return [.undo(event.id, event.text)]
     }
-    if action == .reconvert && !active && !abbrev { return [.reconvert] }
+    if action == .reconvert && !active && !abbrev && originalSelection == nil {
+      return [.reconvert]
+    }
     if action == .cancel {
-      if let m = menu {
-        if let text = m.originalSelection {
-          clear()
-          return [.restoreSelection(text)]
-        }
+      if selecting {
         input.okuriStart = nil
         display.parts = parsed()
         changedInput()
@@ -992,7 +1003,7 @@ extension Editor {
 
   private var canRegister: Bool {
     guard active, !direct, abbrev || converting else { return false }
-    if let menu, !menu.whole || menu.originalSelection != nil { return false }
+    if menu?.whole == false || originalSelection != nil { return false }
     if let range = abbreviationRange { return !range.isEmpty }
     return !parsed().contains(where: \.fixed)
   }
