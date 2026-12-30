@@ -11,6 +11,11 @@ import SwiftUI
       print("Settings package check passed")
       return
     }
+    let args = CommandLine.arguments
+    if args.count == 3 && args[1] == "--update-dictionary" {
+      runScheduledUpdate(id: args[2])
+      return
+    }
     SettingsApp.main()
   }
 }
@@ -28,12 +33,9 @@ private struct PreferencesView: View {
   @State private var configError = ""
   @State private var options = LocalOptions()
   @State private var status = ""
-  @State private var sources = [DictionarySourceInfo]()
   @State private var busy = false
   @State private var editingDictionary = false
   @State private var loaded = false
-  @State private var selection: String?
-  private var selected: Int? { sources.firstIndex { $0.id == selection } }
   private func refreshZenz() {
     let apps = NSRunningApplication.runningApplications(
       withBundleIdentifier: "com.ekeminusyou.inputmethod.Suzuri")
@@ -91,44 +93,16 @@ private struct PreferencesView: View {
             .font(.caption).foregroundStyle(.secondary)
         }.padding(20).tabItem { Label("入力", systemImage: "keyboard") }
         VStack(alignment: .leading, spacing: 12) {
-          Text("個人辞書").font(.headline)
           HStack {
-            Button("個人辞書を編集…") { editingDictionary = true }
+            Text("個人辞書").font(.headline)
+            Spacer()
+            Button("編集…") { editingDictionary = true }
               .sheet(isPresented: $editingDictionary) { PersonalDictionaryView() }
             Button("読み込む…") { choose() }
             Button("書き出す…") { export() }
           }
-          Text("読みと表記が同じ登録は保持します。元ファイルは変更しません。").font(.caption)
           Divider()
-          Text("追加辞書").font(.headline)
-          Text("個人辞書の次に上から順に検索します。変更はすぐに保存されます。").font(.caption)
-          List(sources, selection: $selection) { row in
-            Toggle(
-              row.name,
-              isOn: Binding(
-                get: { row.enabled },
-                set: { enabled in
-                  var rows = sources
-                  if let i = rows.firstIndex(where: { $0.id == row.id }) {
-                    rows[i].enabled = enabled
-                    order(rows)
-                  }
-                }))
-          }.border(.quaternary)
-          HStack {
-            Button("追加…") { choose(additional: true) }
-            Button("上へ") { move(-1) }.disabled((selected ?? 0) == 0)
-            Button("下へ") { move(1) }.disabled((selected ?? sources.count) + 1 >= sources.count)
-            Spacer()
-            Button("一覧から外す") {
-              if let selection {
-                work { db in
-                  try db.removeSource(selection)
-                  return "追加辞書を外しました"
-                }
-              }
-            }.disabled(selected == nil)
-          }
+          DictionaryUpdatesView(status: $status, busy: $busy)
         }.padding(20).tabItem { Label("辞書", systemImage: "books.vertical") }
         TypingView().tabItem { Label("打鍵統計", systemImage: "chart.bar") }
         VStack(alignment: .leading, spacing: 18) {
@@ -157,7 +131,6 @@ private struct PreferencesView: View {
         try FileManager.default.createDirectory(
           at: Pipeline.historyDatabase.deletingLastPathComponent(),
           withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        sources = try Store(url: Pipeline.historyDatabase).sources()
       } catch { status = error.localizedDescription }
     }.task {
       while !Task.isCancelled {
@@ -173,33 +146,17 @@ private struct PreferencesView: View {
     Task {
       defer { busy = false }
       do {
-        let result = try await Task.detached(priority: .utility) {
-          let db = try Store(url: Pipeline.historyDatabase)
-          let message = try action(db)
-          return (message, try db.sources())
+        status = try await Task.detached(priority: .utility) {
+          try action(Store(url: Pipeline.historyDatabase))
         }.value
-        status = result.0
-        sources = result.1
       } catch { status = "処理できませんでした。" + error.localizedDescription }
     }
   }
-  func order(_ rows: [DictionarySourceInfo]) {
-    work {
-      try $0.reorder(rows)
-      return "辞書の設定を保存しました"
-    }
-  }
-  func move(_ offset: Int) {
-    guard let i = selected, sources.indices.contains(i + offset) else { return }
-    var rows = sources
-    rows.swapAt(i, i + offset)
-    order(rows)
-  }
-  func choose(additional: Bool = false) {
+  func choose() {
     let panel = NSOpenPanel()
     guard panel.runModal() == .OK, let url = panel.url else { return }
     work { db in
-      let n = try db.loadDictionary(url, additional: additional)
+      let n = try db.loadDictionary(url)
       return "\(n) 件を取り込みました"
     }
   }
