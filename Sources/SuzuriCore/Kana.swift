@@ -109,17 +109,15 @@ public struct Rules: Sendable {
     return best
   }
   // A suffix is eligible only when it begins at a pending rule boundary.
-  func completes(_ keys: [Stroke], at cursor: Int, with ch: Character, locked: [Piece]) -> Bool {
-    guard cursor > 0, longest > 1 else { return false }
+  func completes(_ keys: [Stroke], at cursor: Int, with ch: Character, lowerBound: Int) -> Bool {
+    guard cursor > lowerBound, longest > 1 else { return false }
     var suffix = String(ch)
-    for start in stride(from: cursor - 1, through: max(0, cursor - longest + 1), by: -1) {
+    for start in stride(from: cursor - 1, through: max(lowerBound, cursor - longest + 1), by: -1) {
       if keys[start].kind != .key { break }
       suffix = String(keys[start].char) + suffix
       guard indices[suffix] != nil else { continue }
-      if locked.contains(where: { $0.range.overlaps(start..<cursor) }) { continue }
-      let first = locked.last(where: { $0.range.upperBound <= start })?.range.upperBound ?? 0
-      if start == first
-        || parse(keys, first..<cursor).contains(where: { $0.range.lowerBound == start })
+      if start == lowerBound
+        || parse(keys, lowerBound..<cursor).contains(where: { $0.range.lowerBound == start })
       {
         return true
       }

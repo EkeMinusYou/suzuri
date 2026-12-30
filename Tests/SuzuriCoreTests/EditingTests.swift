@@ -107,9 +107,7 @@ struct EditingTests {
     _ = e.act(.backspace)
     let job = try #require(e.request)
     #expect(job.reading == "ふり")
-    withKnownIssue("E1: accept() locks the untouched prefix when leaving the menu to edit") {
-      #expect(job.pieces.filter(\.fixed).isEmpty)
-    }
+    #expect(job.pieces.filter(\.fixed).isEmpty)
   }
 
   @Test func undoShouldNotProtectNewDraft() throws {
@@ -128,8 +126,141 @@ struct EditingTests {
     #expect(commit.id == id && text == "か" && !e.isCurrent(draft))
     let restored = try #require(e.request)
     #expect(restored.reading == "かく" && restored.context.isEmpty)
-    withKnownIssue("E2: undo locks the following draft along with the restored commit") {
-      #expect(restored.pieces.last?.fixed == false)
-    }
+    #expect(restored.pieces.filter(\.fixed).isEmpty)
+  }
+
+  @Test func onlyChosenSpellingSurvivesNavigationAndAdjacentEdits() throws {
+    var e = try editor()
+    e.feed("kyphaameds")
+    let request = try #require(e.request)
+    let prefix = Array(request.pieces.prefix(2)).merged("今日は")
+    let rain = Array(request.pieces[2..<4])
+    let tail = Array(request.pieces.suffix(1))
+    var response = Response([prefix + rain.merged("雨") + tail])
+    response.dictionary = ["あめ": ["雨", "飴"]]
+    e.receive(response, for: request)
+    _ = e.act(.space)
+    _ = e.act(.right)
+    _ = e.act(.right)
+    _ = e.act(.next)
+    try #require(e.marked == "今日は飴です")
+    _ = e.act(.right)
+    _ = e.act(.backspace)
+    let edited = try #require(e.request)
+    #expect(edited.reading == "きょうはあめで")
+    #expect(edited.pieces.filter(\.fixed).surface == "飴")
+    #expect(e.marked == "今日は飴で")
+    e.receive(Response([edited.pieces.merged("今日は雨で")]), for: edited)
+    #expect(e.marked == "今日は飴で")
+    _ = e.act(.home)
+    e.feed("ha")
+    let moved = try #require(e.request)
+    let candy = try #require(moved.pieces.filter(\.fixed).first)
+    #expect(candy.text == "飴" && candy.range == 7..<10)
+    for _ in 0..<6 { _ = e.act(.right) }
+    e.feed("a")
+    let inside = try #require(e.request)
+    #expect(inside.pieces.filter(\.fixed).isEmpty)
+  }
+
+  @Test func undoRestoresExplicitChoiceWithoutProtectingPreview() throws {
+    var e = try editor()
+    e.feed("kypha")
+    let request = try #require(e.request)
+    var changed = request.pieces
+    changed[0].text = "京"
+    var automatic = request.pieces
+    automatic[0].text = "今日"
+    e.receive(Response([automatic, changed]), for: request)
+    _ = e.act(.space)
+    var first = e
+    _ = first.act(.enter)
+    _ = first.act(.undo)
+    #expect(first.marked == "今日は")
+    let restored = try #require(first.request)
+    #expect(restored.pieces == request.pieces)
+    _ = e.act(.next)
+    _ = e.act(.enter)
+    e.feed(":ame")
+    _ = e.act(.undo)
+    let joined = try #require(e.request)
+    #expect(e.marked == "京はあめ")
+    #expect(joined.pieces.filter(\.fixed).surface == "京")
+    #expect(joined.reading == "きょうはあめ")
+  }
+
+  @Test func undoKeepsIndependentRuleBoundariesWithoutLockingEitherSide() throws {
+    var e = Editor(rules: try Rules("ch,ちゅう\ncho,ちょ\no,お"))
+    e.feed(":ch")
+    _ = e.act(.enter)
+    e.feed(":o")
+    _ = e.act(.undo)
+    let joined = try #require(e.request)
+    #expect(joined.reading == "ちゅうお" && e.marked == joined.reading)
+    #expect(joined.pieces.filter(\.fixed).isEmpty)
+    _ = e.act(.backspace)
+    e.feed("o")
+    #expect(e.request?.reading == "ちょ")
+  }
+
+  @Test func undoShiftsLiteralRangesAndPreservesCompletedOkuriReading() throws {
+    var e = Editor(rules: try Rules("ka,か\nji,じ\na,あ"))
+    e.feed(":kan:ji")
+    try #require(e.request?.reading == "かんじ")
+    _ = e.act(.enter)
+    e.feed(":a/ABC")
+    _ = e.act(.enter)
+    _ = e.act(.undo)
+    let restored = try #require(e.request)
+    #expect(restored.okuri == nil && restored.reading == "かんじあABC")
+    #expect(restored.pieces.filter(\.fixed).surface == "ABC")
+    #expect(restored.pieces.last?.range.upperBound == e.raw.count)
+  }
+
+  @Test func editingInsideAnExplicitSpellingReleasesItsKana() throws {
+    var e = Editor(rules: try Rules("fu,ふ\nrk,りん"))
+    e.feed(":furk")
+    let job = try #require(e.request)
+    e.receive(Response([job.pieces.merged("不倫"), job.pieces.merged("ふりん")]), for: job)
+    _ = e.act(.space)
+    _ = e.act(.next)
+    _ = e.act(.end)
+    let selected = try #require(e.request)
+    try #require(selected.pieces.first?.fixed == true)
+    e.receive(Response([selected.pieces]), for: selected)
+    _ = e.act(.backspace)
+    let edited = try #require(e.request)
+    #expect(edited.reading == "ふり")
+    #expect(edited.pieces.filter(\.fixed).isEmpty)
+  }
+
+  @Test func undoKeepsExplicitScriptOnlyOnItsOriginalRange() throws {
+    var e = Editor(rules: try Rules("ka,か\nku,く"))
+    e.feed(":ka")
+    _ = e.act(.halfKana)
+    _ = e.act(.enter)
+    e.feed(":ku")
+    _ = e.act(.undo)
+    let job = try #require(e.request)
+    #expect(job.reading == "かく")
+    #expect(job.pieces.filter(\.fixed).surface == "ｶ")
+    #expect(job.pieces.last?.fixed == false)
+  }
+
+  @Test func choosingSplitKanaThenDeletingReleasesTheWholeChoice() throws {
+    var e = Editor(rules: try Rules("fu,ふ\nrk,りん"))
+    e.feed(":furk")
+    let job = try #require(e.request)
+    e.receive(Response([job.pieces.merged("不倫"), job.pieces]), for: job)
+    _ = e.act(.space)
+    _ = e.act(.next)
+    try #require(e.marked == "ふりん" && e.pieces.count == 2)
+    _ = e.act(.backspace)
+    let edited = try #require(e.request)
+    #expect(edited.reading == "ふり" && edited.pieces.filter(\.fixed).isEmpty)
+    var converter = Converter()
+    converter.words["ふり"] = ["不利"]
+    e.receive(converter.predict(edited), for: edited)
+    #expect(e.marked == "不利")
   }
 }
