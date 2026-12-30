@@ -37,6 +37,21 @@ Tools/check-app.sh
 - 重みは Miwa-Keita の [zenz-v3.5-xsmall-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf)（CC BY-SA 4.0、無変更）。参照用 llama.cpp は組み込まない。
 - [SKK-JISYO.L](https://github.com/skk-dev/dict/blob/0a164e6b990c5eb5b59eb7d8789f08865dc2f644/SKK-JISYO.L)（SKK Development Team ほか、GPL-2.0-or-later）の読みと表記を検索用 SQLite に変換する。元ファイル、ライセンスと索引生成用の Swift ソースを Suzuri.app に同梱する。送り仮名の対応は限定的。
 
+### 変換品質と候補表示までの時間
+
+モデルと辞書を用意し、同じ Mac で次のコマンドを実行する。個人辞書と学習履歴を使わずに `Tools/quality.tsv` の直前文脈、読み、期待表記を比較する。
+
+```sh
+Tools/quality.sh --staged
+Tools/quality.sh --interactive
+SUZURI_PAUSE_MS=100 Tools/quality.sh --interactive
+Tools/quality.sh --interactive --cold
+```
+
+`--staged` は先行推論と再評価をそれぞれ完了まで測る。`--interactive` は IME と同じ候補要求処理を使い、読みを渡してから指定時間（既定0 ms）後に Space を押したときの初回一覧を測る。通常はモデル準備を先に済ませ、その時間を別に表示する。`--cold` は初回の候補要求に準備時間を含める。ウィンドウ描画やアプリ間通信は含まない。
+
+正解数は全例について先頭、上位3件、上位9件、一覧全体で示す。時間の中央値と95パーセンタイルは先頭例を除く。Zenz、キャッシュ、暫定表示は利用した例数、scored は再評価に使えた候補数の合計。暫定表示後の追加候補は初回の正解率に含めない。
+
 ## 配布
 
 [Release](../.github/workflows/release.yml) は `v0.1.0` 形式のタグの push で起動する。検証済み ZIP と SHA-256 を GitHub Releases に配置し、実際のアセットを Homebrew でテストしてから Tap を更新する。Tap への書き込みには専用の Deploy Key を Actions Secret `TAP_DEPLOY_KEY` として使用する。手動実行は既定で検証のみ。`tap_only` を選ぶと main から最新リリースの Cask 更新だけを再実行できる。
