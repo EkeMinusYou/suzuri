@@ -66,9 +66,8 @@ VECLIB_MAXIMUM_THREADS=1 nice -n 12 xcrun swift Tools/compare.swift .build/model
 
 ```sh
 root="$HOME/Library/Application Support/Suzuri/Dictionaries"
-index=$(plutil -extract current.index raw "$root/active.json")
-SUZURI_TERMS="$root/$index.sqlite" Tools/quality.sh --staged
-SUZURI_CASES=Tools/dictionary-quality.tsv SUZURI_TERMS="$root/$index.sqlite" Tools/quality.sh --staged
+SUZURI_DICTIONARIES="$root" Tools/quality.sh --staged
+SUZURI_CASES=Tools/dictionary-quality.tsv SUZURI_DICTIONARIES="$root" Tools/quality.sh --staged
 ```
 
 同梱版と外部版で当時の 50 件を比較した結果、第一候補の一致はともに 42 件、上位 3 件の一致は 49 件から 50 件になった。「五十分後」は外部版で 2 位。追加の 4 件はこの集計に含めていない。特定の入力例に対する回帰テストなので、日常入力全体の精度は示さない。

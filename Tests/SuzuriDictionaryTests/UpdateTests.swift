@@ -53,18 +53,39 @@ func temporary() throws -> URL {
   #expect(try Data(contentsOf: index) == Data([1]))
 }
 
-@Test func monthlyJobIsOptIn() throws {
+@Test func schedulesAreIndependentAndRevertOnFailure() throws {
   let root = try temporary()
   defer { try? FileManager.default.removeItem(at: root) }
-  let agent = root.appendingPathComponent("job.plist")
+  let executable = root.appendingPathComponent("Settings")
+  let jobs = UpdateSchedule(folder: root, executable: executable)
   var commands = [String]()
-  try schedule(true, agent: agent) { commands.append($0[0]) }
-  let plist =
-    try PropertyListSerialization.propertyList(from: Data(contentsOf: agent), format: nil)
-    as? [String: Any]
-  #expect((plist?["StartCalendarInterval"] as? [String: Int])?["Day"] == 1)
-  #expect((plist?["ProgramArguments"] as? [String])?.last == "update")
-  try schedule(false, agent: agent) { commands.append($0[0]) }
-  #expect(commands == ["bootstrap", "bootout"])
-  #expect(!FileManager.default.fileExists(atPath: agent.path))
+  func launch(_ args: [String]) { commands.append(args[0]) }
+  #expect(try jobs.frequency("skk") == .off)
+  try jobs.set(.monthly, for: "skk", launch: launch)
+  try jobs.set(.weekly, for: "mozc", launch: launch)
+  let id = UUID().uuidString
+  try jobs.set(.daily, for: id, launch: launch)
+  let plist = try #require(
+    try PropertyListSerialization.propertyList(
+      from: Data(contentsOf: jobs.agent("mozc")), format: nil) as? [String: Any])
+  #expect(
+    plist["ProgramArguments"] as? [String] == [executable.path, "--update-dictionary", "mozc"])
+  #expect(
+    plist["StartCalendarInterval"] as? [String: Int] == ["Weekday": 1, "Hour": 12, "Minute": 0])
+  #expect(try jobs.frequency(id) == .daily)
+  #expect(try jobs.frequency("skk") == .monthly)
+  try jobs.set(.off, for: id, launch: launch)
+  #expect(try jobs.frequency(id) == .off)
+  #expect(commands == ["bootstrap", "bootstrap", "bootstrap", "bootout"])
+  var fail = true
+  #expect(throws: Failure.self) {
+    try jobs.set(.daily, for: "mozc") { args in
+      if args.first == "bootstrap" && fail {
+        fail = false
+        throw Failure("test")
+      }
+    }
+  }
+  #expect(try jobs.frequency("mozc") == .weekly)
+  #expect(throws: Failure.self) { try jobs.set(.weekly, for: "../test", launch: launch) }
 }

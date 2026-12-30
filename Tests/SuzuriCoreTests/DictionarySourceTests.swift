@@ -9,6 +9,8 @@ import Testing
   let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: root) }
+  let skk = root.appendingPathComponent("skk")
+  try FileManager.default.createDirectory(at: skk, withIntermediateDirectories: true)
   func index(_ value: String) throws -> String {
     let tmp = root.appendingPathComponent("stage")
     var handle: OpaquePointer?
@@ -23,15 +25,15 @@ import Testing
     try #require(rc == SQLITE_OK)
     let hash = SHA256.hash(data: try Data(contentsOf: tmp)).map { String(format: "%02x", $0) }
       .joined()
-    try FileManager.default.moveItem(at: tmp, to: root.appendingPathComponent(hash + ".sqlite"))
+    try FileManager.default.moveItem(at: tmp, to: skk.appendingPathComponent(hash + ".sqlite"))
     return hash
   }
-  let manifest = root.appendingPathComponent("active.json")
+  let manifest = skk.appendingPathComponent("active.json")
   let base = try index("読")
   let first = try index("読み")
   let second = try index("黄泉")
   var source = DictionarySource(
-    bundled: root.appendingPathComponent(base + ".sqlite"), directory: root)
+    bundled: skk.appendingPathComponent(base + ".sqlite"), directory: root)
   let draft = UUID()
   source.refresh(session: draft)
   #expect(source.lexicon?.find("よみ") == ["読"])
@@ -49,7 +51,7 @@ import Testing
   source.refresh(session: UUID())
   #expect(source.lexicon?.find("よみ") == ["読"])
   try Data("broken".utf8).write(
-    to: root.appendingPathComponent(second + ".sqlite"), options: .atomic)
+    to: skk.appendingPathComponent(second + ".sqlite"), options: .atomic)
   try selected.write(to: manifest, options: .atomic)
   source.refresh(session: UUID())
   #expect(source.lexicon?.find("よみ") == ["読み"])

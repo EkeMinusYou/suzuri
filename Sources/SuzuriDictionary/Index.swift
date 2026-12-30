@@ -1,7 +1,21 @@
 import Foundation
 import SQLite3
 
-struct Failure: Error, CustomStringConvertible {
+package enum StandardDictionary: String, CaseIterable, Sendable {
+  case skk, wiktionary, mozc, jawiki
+
+  package var name: String {
+    switch self {
+    case .skk: "SKK-JISYO.L"
+    case .wiktionary: "SKK-JISYO.wiktionary"
+    case .mozc: "Mozc OSS"
+    case .jawiki: "Mozc UT jawiki"
+    }
+  }
+}
+
+struct Failure: Error, CustomStringConvertible, LocalizedError {
+  var errorDescription: String? { description }
   let description: String
   init(_ message: String) { description = message }
 }
@@ -143,7 +157,8 @@ private final class Index {
     guard sqlite3_total_changes(db) > before else { throw Failure("Empty dictionary") }
   }
 
-  func build(_ skkURL: URL, extras: URL?, production: Bool) throws {
+  func build(_ skkURL: URL, extras: URL?, production: Bool, only: StandardDictionary? = nil) throws
+  {
     try exec(
       """
       PRAGMA journal_mode=OFF;
@@ -153,7 +168,7 @@ private final class Index {
       CREATE TABLE terms(key TEXT PRIMARY KEY,words TEXT) WITHOUT ROWID;
       CREATE TABLE annotations(key TEXT,word TEXT,note TEXT NOT NULL,PRIMARY KEY(key,word)) WITHOUT ROWID;
       """)
-    try skk(skkURL, encoding: .japaneseEUC)
+    if only == nil || only == .skk { try skk(skkURL, encoding: .japaneseEUC) }
     if let extras {
       try exec(
         """
@@ -161,18 +176,27 @@ private final class Index {
         CREATE TABLE mozc(key TEXT,cost INTEGER,l INTEGER,r INTEGER,word TEXT,PRIMARY KEY(key,cost,l,r,word)) WITHOUT ROWID;
         CREATE TABLE jawiki(key TEXT,word TEXT,PRIMARY KEY(key,word)) WITHOUT ROWID;
         """)
-      try skk(extras.appendingPathComponent("wiki"), encoding: .utf8)
-      let n = try connections(extras.appendingPathComponent("connection_single_column.txt"))
-      for i in 0...9 {
-        try importTSV(extras.appendingPathComponent("dictionary0\(i).txt"), matrixSize: n)
+      if only == nil || only == .wiktionary {
+        try skk(extras.appendingPathComponent("wiki"), encoding: .utf8)
       }
-      try importTSV(extras.appendingPathComponent("jawiki"), matrixSize: nil)
+      if only == nil || only == .mozc {
+        let n = try connections(extras.appendingPathComponent("connection_single_column.txt"))
+        for i in 0...9 {
+          try importTSV(extras.appendingPathComponent("dictionary0\(i).txt"), matrixSize: n)
+        }
+      }
+      if only == nil || only == .jawiki {
+        try importTSV(extras.appendingPathComponent("jawiki"), matrixSize: nil)
+      }
       try exec("CREATE INDEX surfaces ON mozc(word); CREATE INDEX titles ON jawiki(word)")
     }
     if production {
-      for (table, minimum) in [
-        ("terms", 100000), ("annotations", 10000), ("mozc", 1_000_000), ("jawiki", 1_000_000),
-      ] {
+      var limits = [(String, Int)]()
+      if only == nil || only == .skk { limits += [("terms", 100000), ("annotations", 10000)] }
+      if only == .wiktionary { limits.append(("terms", 10000)) }
+      if only == nil || only == .mozc { limits.append(("mozc", 1_000_000)) }
+      if only == nil || only == .jawiki { limits.append(("jawiki", 1_000_000)) }
+      for (table, minimum) in limits {
         let count = try statement("SELECT count(*) FROM " + table)
         defer { sqlite3_finalize(count) }
         guard sqlite3_step(count) == SQLITE_ROW, sqlite3_column_int(count, 0) >= minimum else {
@@ -195,4 +219,11 @@ public func buildIndex(_ source: URL, output: URL, extras: URL? = nil, productio
   defer { try? FileManager.default.removeItem(at: temp) }
   try Index(temp).build(source, extras: extras, production: production)
   guard rename(temp.path, output.path) == 0 else { throw Failure("Cannot publish index") }
+}
+
+func buildComponent(_ kind: StandardDictionary, stage: URL, output: URL, production: Bool = true)
+  throws
+{
+  try Index(output).build(
+    stage.appendingPathComponent("SKK-JISYO.L"), extras: stage, production: production, only: kind)
 }

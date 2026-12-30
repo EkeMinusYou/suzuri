@@ -1,19 +1,22 @@
 import CryptoKit
 import Foundation
+import SuzuriDictionary
 
-/// Consult the external selection only at a conversion boundary. The updater
-/// publishes content-addressed files before replacing the manifest.
+/// A draft keeps the same open indices, even when a new snapshot is published.
 struct DictionarySource {
-  private struct Selection: Decodable {
-    struct Entry: Decodable { let index: String }
+  private struct Selection: Decodable, Equatable {
+    struct Entry: Decodable, Equatable { let index: String }
     let current: Entry?
     let previous: Entry?
+    let disabled: Bool?
+    let generation: String?
   }
   let bundled: URL?
   let directory: URL?
   private var session: UUID?
-  private var manifest: Data?
-  private var initialized = false
+  private var loaded = Set<StandardDictionary>()
+  private var selections = [StandardDictionary: Selection]()
+  private var files = [StandardDictionary: LexiconFile]()
   private(set) var lexicon: Lexicon?
 
   init(bundled: URL?, directory: URL?) {
@@ -22,30 +25,41 @@ struct DictionarySource {
   }
 
   mutating func refresh(session next: UUID?) {
-    guard !initialized || (next != nil && next != session) else { return }
+    guard loaded.isEmpty || (next != nil && next != session) else { return }
     session = next
-    let data = directory.flatMap { try? Data(contentsOf: $0.appendingPathComponent("active.json")) }
-    guard !initialized || data != manifest else { return }
-    initialized = true
-    manifest = data
-    if let directory, let data,
-      let selected = try? JSONDecoder().decode(Selection.self, from: data),
-      let current = selected.current
-    {
-      for entry in [current, selected.previous].compactMap({ $0 }) {
-        let hash = entry.index
-        guard hash.utf8.count == 64, hash.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
-          continue
-        }
-        let url = directory.appendingPathComponent(hash + ".sqlite")
-        guard let bytes = try? Data(contentsOf: url, options: .mappedIfSafe),
-          SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined() == hash,
-          let valid = Lexicon(url)
-        else { continue }
-        lexicon = valid
-        return
-      }
+    if directory == nil {
+      guard loaded.isEmpty else { return }
+      lexicon = bundled.flatMap(Lexicon.init)
+      loaded.insert(.skk)
+      return
     }
-    lexicon = bundled.flatMap(Lexicon.init)
+    var changed = false
+    for kind in StandardDictionary.allCases {
+      let folder = directory?.appendingPathComponent(kind.rawValue)
+      let state = folder.flatMap { try? Data(contentsOf: $0.appendingPathComponent("active.json")) }
+        .flatMap { try? JSONDecoder().decode(Selection.self, from: $0) }
+      guard loaded.insert(kind).inserted || selections[kind] != state else { continue }
+      changed = true
+      selections[kind] = state
+      files[kind] = nil
+      guard state?.disabled != true else { continue }
+      if let folder, let current = state?.current {
+        for entry in [current, state?.previous].compactMap({ $0 }) {
+          let hash = entry.index
+          guard hash.utf8.count == 64, hash.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
+            continue
+          }
+          let url = folder.appendingPathComponent(hash + ".sqlite")
+          guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+            SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == hash,
+            let valid = LexiconFile(url)
+          else { continue }
+          files[kind] = valid
+          break
+        }
+      }
+      if kind == .skk, files[kind] == nil { files[kind] = bundled.flatMap(LexiconFile.init) }
+    }
+    if changed { lexicon = files.isEmpty ? nil : Lexicon(files: files) }
   }
 }

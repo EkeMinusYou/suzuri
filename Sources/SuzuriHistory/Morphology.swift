@@ -35,15 +35,21 @@ final class Morphology {
         SELECT key,word FROM jawiki INDEXED BY titles
         WHERE word>=?1 AND word<(?1||char(1114111)) LIMIT 128
         """),
-      let matrix = prepare("SELECT n,costs FROM connections"), sqlite3_step(matrix) == SQLITE_ROW
+      let matrix = prepare("SELECT n,costs FROM connections")
     else { return nil }
-    let size = Int(sqlite3_column_int(matrix, 0))
-    guard (1...4096).contains(size), sqlite3_column_bytes(matrix, 1) == size * size * 2,
-      let data = sqlite3_column_blob(matrix, 1)
-    else { return nil }
-    n = size
-    costs = Array(
-      UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt16.self), count: n * n))
+    if sqlite3_step(matrix) == SQLITE_DONE {
+      // A standalone title index has no POS matrix.
+      n = 0
+      costs = []
+    } else {
+      let size = Int(sqlite3_column_int(matrix, 0))
+      guard (1...4096).contains(size), sqlite3_column_bytes(matrix, 1) == size * size * 2,
+        let data = sqlite3_column_blob(matrix, 1)
+      else { return nil }
+      n = size
+      costs = Array(
+        UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt16.self), count: n * n))
+    }
     self.tokens = tokens
     self.names = names
     self.titles = titles
@@ -110,7 +116,7 @@ final class Morphology {
 
   func paths(_ reading: String, entries: [String: [Token]]) -> [String] {
     let chars = Array(reading)
-    guard !chars.isEmpty, chars.count <= 96 else { return [] }
+    guard n > 0, !chars.isEmpty, chars.count <= 96 else { return [] }
     struct Path {
       let cost: Int
       let right: Int

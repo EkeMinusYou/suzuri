@@ -3,7 +3,7 @@ import SQLite3
 import SuzuriCore
 import os
 
-extension Lexicon {
+extension LexiconFile {
   func reverse(_ word: String) -> [String] {
     [
       "SELECT key FROM readings WHERE word=?1 LIMIT 32",

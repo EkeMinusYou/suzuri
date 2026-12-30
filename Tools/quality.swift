@@ -54,7 +54,10 @@ import SuzuriInput
       weights: URL(fileURLWithPath: ".build/model.gguf"),
       terms: URL(
         fileURLWithPath: ProcessInfo.processInfo.environment["SUZURI_TERMS"]
-          ?? ".build/terms.sqlite"))
+          ?? ".build/terms.sqlite"),
+      dictionaryDirectory: ProcessInfo.processInfo.environment["SUZURI_DICTIONARIES"].map {
+        URL(fileURLWithPath: $0)
+      })
     let settings = Settings(rules: try Rules(""))
     let interactive = CommandLine.arguments.contains("--interactive")
     let pause = Int(ProcessInfo.processInfo.environment["SUZURI_PAUSE_MS"] ?? "0") ?? 0

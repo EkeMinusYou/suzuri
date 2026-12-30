@@ -1,11 +1,12 @@
 import Foundation
 import SQLite3
 import SuzuriCore
+import SuzuriDictionary
 
-final class Lexicon {
+final class LexiconFile {
   let db: OpaquePointer
   private let lookup: OpaquePointer
-  private var morphology: Morphology?
+  var morphology: Morphology?
   init?(_ url: URL) {
     var handle: OpaquePointer?
     var statement: OpaquePointer?
@@ -59,12 +60,49 @@ final class Lexicon {
     else { return nil }
     return findNote(String(reading.dropLast()) + initial, String(word.dropLast()))
   }
+}
+
+struct Lexicon {
+  private let terms: [LexiconFile]
+  let files: [LexiconFile]
+  private let mozc: Morphology?
+  private let wiki: Morphology?
+
+  init(files: [StandardDictionary: LexiconFile]) {
+    terms = [files[.skk], files[.wiktionary]].compactMap { $0 }
+    self.files = StandardDictionary.allCases.compactMap { files[$0] }
+    mozc = files[.mozc]?.morphology
+    wiki = files[.jawiki]?.morphology
+  }
+  init?(_ url: URL) {
+    guard let file = LexiconFile(url) else { return nil }
+    terms = [file]
+    files = terms
+    mozc = file.morphology
+    wiki = file.morphology
+  }
+  func find(_ key: String) -> [String] {
+    guard terms.count > 1 else { return terms.first?.find(key) ?? [] }
+    var seen = Set<String>()
+    return terms.flatMap { $0.find(key) }.filter { seen.insert($0).inserted }
+  }
+  func annotation(_ reading: String, word: String) -> String? {
+    for file in terms {
+      if let note = file.annotation(reading, word: word) { return note }
+    }
+    return nil
+  }
+  func completions(_ prefix: String) -> [String] {
+    Array(Set(terms.flatMap { $0.completions(prefix) }).sorted().prefix(64))
+  }
+  func reverse(_ word: String) -> [String] { files.flatMap { $0.reverse(word) } }
+  func alternatives(_ key: String) -> [String] { files.flatMap { $0.alternatives(key) } }
   func add(_ reading: String, to words: inout [String: [String]]) -> [String: [Morphology.Token]] {
     var entries = [String: [Morphology.Token]]()
     if reading.count > 16 {
       let extra =
-        find(reading) + (morphology?.lookup(reading).map(\.word) ?? [])
-        + (morphology?.titles(reading) ?? [])
+        find(reading) + (mozc?.lookup(reading).map(\.word) ?? [])
+        + (wiki?.titles(reading) ?? [])
       if !extra.isEmpty { words[reading, default: []] += extra }
     }
     let chars = Array(reading.suffix(256))
@@ -81,12 +119,11 @@ final class Lexicon {
         if !stem.isEmpty, let initial = Okuri.initial[c] {
           candidates += find(stem + initial).prefix(12).map { $0 + String(c) }
         }
-        if let morphology {
-          let tokens = morphology.lookup(key)
-          if !tokens.isEmpty { entries[key] = tokens }
+        if let tokens = mozc?.lookup(key), !tokens.isEmpty {
+          entries[key] = tokens
           candidates += tokens.map(\.word)
-          candidates += morphology.titles(key)
         }
+        candidates += wiki?.titles(key) ?? []
         if !candidates.isEmpty {
           var seen = Set<String>()
           words[key] = ((words[key] ?? []) + candidates).filter { seen.insert($0).inserted }
@@ -98,8 +135,7 @@ final class Lexicon {
   func proposals(_ reading: String, context: String, entries: [String: [Morphology.Token]])
     -> [String]
   {
-    guard let morphology else { return [] }
-    return morphology.suffixes(reading, context: context)
-      + morphology.paths(reading, entries: entries)
+    (wiki?.suffixes(reading, context: context) ?? [])
+      + (mozc?.paths(reading, entries: entries) ?? [])
   }
 }

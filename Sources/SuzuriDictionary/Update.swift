@@ -18,7 +18,7 @@ func verifyBlob(_ url: URL, sha: String) throws {
   }
 }
 
-private func run(_ program: String, _ args: [String], output: URL? = nil) throws {
+func run(_ program: String, _ args: [String], output: URL? = nil) throws {
   let process = Process()
   process.executableURL = URL(fileURLWithPath: program)
   process.arguments = args
@@ -33,30 +33,41 @@ private func run(_ program: String, _ args: [String], output: URL? = nil) throws
   guard process.terminationStatus == 0 else { throw Failure("\(program) failed") }
 }
 
-private func fetch(_ url: String, to file: URL, limit: Int) throws {
+package func fetch(_ url: String, to file: URL, limit: Int) throws {
   try run(
     "/usr/bin/curl",
     [
-      "-fsSL", "--proto", "=https", "--max-time", "120", "--max-filesize", String(limit), "-o",
-      file.path, url,
+      "-q", "-gfsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "120",
+      "--max-filesize", String(limit), "-o",
+      file.path, "--", url,
     ])
 }
 
 private struct Asset: Decodable {
   let name: String
   let sha: String
-  let download_url: String?
-  static func catalog(_ stage: URL) throws -> [String: Asset] {
+  let downloadURL: String?
+  enum CodingKeys: String, CodingKey {
+    case name, sha
+    case downloadURL = "download_url"
+  }
+  static func catalog(_ stage: URL, kind: StandardDictionary) throws -> [String: Asset] {
     let metadata = stage.appendingPathComponent("metadata")
     func load<T: Decodable>(_ path: String) throws -> T {
       try fetch("https://api.github.com/repos/" + path, to: metadata, limit: 262144)
       return try JSONDecoder().decode(T.self, from: Data(contentsOf: metadata))
     }
-    var assets: [String: Asset] = [
-      "SKK-JISYO.L": try load("skk-dev/dict/contents/SKK-JISYO.L"),
-      "wiki": try load("KeenS/SKK_JISYO.wiktionary/contents/SKK-JISYO.wiktionary"),
-      "jawiki.bz2": try load("utuhiro78/mozcdic-ut-jawiki/contents/mozcdic-ut-jawiki.txt.bz2"),
-    ]
+    switch kind {
+    case .skk: return ["SKK-JISYO.L": try load("skk-dev/dict/contents/SKK-JISYO.L")]
+    case .wiktionary:
+      return ["wiki": try load("KeenS/SKK_JISYO.wiktionary/contents/SKK-JISYO.wiktionary")]
+    case .jawiki:
+      return [
+        "jawiki.bz2": try load("utuhiro78/mozcdic-ut-jawiki/contents/mozcdic-ut-jawiki.txt.bz2")
+      ]
+    case .mozc: break
+    }
+    var assets = [String: Asset]()
     let mozc: [Asset] = try load("google/mozc/contents/src/data/dictionary_oss")
     for name in ["connection_single_column.txt"] + (0...9).map({ "dictionary0\($0).txt" }) {
       guard let item = mozc.first(where: { $0.name == name }) else {
@@ -68,15 +79,19 @@ private struct Asset: Decodable {
   }
 }
 
-struct Entry: Codable, Equatable {
+struct Entry: Codable, Equatable, Sendable {
   let index: String
   let blob: String
+  var installed: Date = Date()
 }
 
-struct Selection: Codable {
+struct Selection: Codable, Sendable {
   var current: Entry?
   var previous: Entry?
   var generation: String?
+  var disabled: Bool?
+  var checked: Date?
+  var error: String?
 }
 
 struct Store {
@@ -97,16 +112,24 @@ struct Store {
     guard let item else { return true }
     return (try? checksum(file(item))) == item.index
   }
-  func activate(_ item: Entry?) throws {
+  func activate(_ item: Entry?, checked: Date? = nil) throws {
     guard valid(item) else { throw Failure("Invalid index checksum") }
     let old = try state()
     let previous = valid(old.current) && old.current != item ? old.current : old.previous
-    let next = Selection(current: item, previous: previous, generation: UUID().uuidString)
-    try JSONEncoder().encode(next).write(to: manifest, options: .atomic)
+    var next = old
+    next.current = item
+    next.previous = previous
+    next.generation = UUID().uuidString
+    next.error = nil
+    if let checked { next.checked = checked }
+    try save(next)
     if let retired = old.previous, retired.index != item?.index && retired.index != previous?.index
     {
       try? files.removeItem(at: file(retired))
     }
+  }
+  func save(_ next: Selection) throws {
+    try JSONEncoder().encode(next).write(to: manifest, options: .atomic)
   }
   func rollback() throws {
     let old = try state()
@@ -117,97 +140,151 @@ struct Store {
     let current = try state().current
     return current?.blob != version || !valid(current)
   }
-  func update(checkOnly: Bool) throws {
+  func update(_ kind: StandardDictionary, checkOnly: Bool) throws -> Bool {
     let stage = root.appendingPathComponent(UUID().uuidString)
     try files.createDirectory(at: stage, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: stage) }
-    let assets = try Asset.catalog(stage)
+    let assets = try Asset.catalog(stage, kind: kind)
     let ids = assets.keys.sorted().map { $0 + "=" + assets[$0]!.sha }.joined(separator: "\n")
-    let version = hex(SHA256.hash(data: Data(("v3\n" + ids).utf8)))
+    let version = hex(SHA256.hash(data: Data(("v4\n" + ids).utf8)))
     guard try needsUpdate(version) else {
-      print("Up to date", version)
-      return
+      return false
     }
     if checkOnly {
-      print("Available", version)
-      return
+      return true
     }
     for (name, asset) in assets.sorted(by: { $0.key < $1.key }) {
-      guard let url = asset.download_url, url.hasPrefix("https://raw.githubusercontent.com/") else {
+      guard let url = asset.downloadURL, url.hasPrefix("https://raw.githubusercontent.com/") else {
         throw Failure("Invalid source URL")
       }
       let dest = stage.appendingPathComponent(name)
       try fetch(url, to: dest, limit: 64 * 1024 * 1024)
       try verifyBlob(dest, sha: asset.sha)
     }
-    try run(
-      "/usr/bin/bzip2", ["-dc", stage.appendingPathComponent("jawiki.bz2").path],
-      output: stage.appendingPathComponent("jawiki"))
+    if kind == .jawiki {
+      try run(
+        "/usr/bin/bzip2", ["-dc", stage.appendingPathComponent("jawiki.bz2").path],
+        output: stage.appendingPathComponent("jawiki"))
+    }
     let index = stage.appendingPathComponent("terms.sqlite")
-    try buildIndex(
-      stage.appendingPathComponent("SKK-JISYO.L"), output: index, extras: stage, production: true)
+    try buildComponent(kind, stage: stage, output: index)
     let item = Entry(index: try checksum(index), blob: version)
     guard rename(index.path, file(item).path) == 0 else { throw Failure("Cannot install index") }
-    try activate(item)
+    try activate(item, checked: item.installed)
+    return true
   }
 }
 
-func schedule(_ enable: Bool, agent: URL, launch: ([String]) throws -> Void) throws {
-  let domain = "gui/\(getuid())"
-  if enable {
+package struct DictionaryStatus: Sendable {
+  package let enabled: Bool
+  package let updated: Date?
+  package let checked: Date?
+  package let error: String?
+  package let canRollback: Bool
+}
+
+package struct StandardStore: Sendable {
+  let store: Store
+  let kind: StandardDictionary
+  package static var directory: URL {
+    FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+      "Library/Application Support/Suzuri/Dictionaries")
+  }
+  package init(_ kind: StandardDictionary, in directory: URL = directory) {
+    self.kind = kind
+    store = Store(root: directory.appendingPathComponent(kind.rawValue))
+  }
+  package func status() throws -> DictionaryStatus {
+    let state = try store.state()
+    return DictionaryStatus(
+      enabled: state.disabled != true, updated: state.current?.installed, checked: state.checked,
+      error: state.error,
+      canRollback: state.previous != nil || (kind == .skk && state.current != nil))
+  }
+  func locked<T>(_ action: () throws -> T) throws -> T {
     try files.createDirectory(
-      at: agent.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let job: [String: Any] = [
-      "Label": agent.deletingPathExtension().lastPathComponent,
-      "ProgramArguments": [
-        URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().path, "update",
-      ],
-      "StartCalendarInterval": ["Day": 1, "Hour": 12, "Minute": 0],
-      "ProcessType": "Background", "Nice": 15,
-    ]
-    try PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0).write(
-      to: agent, options: .withoutOverwriting)
-    do { try launch(["bootstrap", domain, agent.path]) } catch {
-      try? files.removeItem(at: agent)
-      throw error
+      at: store.root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    let fd = open(store.root.appendingPathComponent("lock").path, O_CREAT | O_RDWR, 0o600)
+    guard fd >= 0 else { throw Failure("Cannot open lock") }
+    defer { close(fd) }
+    guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw Failure("Update in progress") }
+    return try action()
+  }
+  package func enable(_ value: Bool) throws {
+    try locked {
+      var state = try store.state()
+      state.disabled = !value
+      try store.save(state)
     }
-  } else if files.fileExists(atPath: agent.path) {
-    try launch(["bootout", domain, agent.path])
-    try files.removeItem(at: agent)
+  }
+  package func rollback() throws {
+    try locked {
+      guard try status().canRollback else { throw Failure("No previous dictionary") }
+      try store.rollback()
+    }
+  }
+  @discardableResult package func update(automatic: Bool = false) throws -> Bool {
+    try locked {
+      if automatic, try !status().enabled { return false }
+      do {
+        let changed = try store.update(kind, checkOnly: false)
+        if !changed {
+          var state = try store.state()
+          state.checked = Date()
+          state.error = nil
+          try store.save(state)
+        }
+        return changed
+      } catch {
+        var state = try store.state()
+        state.checked = Date()
+        state.error = String(describing: error)
+        try store.save(state)
+        throw error
+      }
+    }
   }
 }
 
-public func command(_ action: String) throws {
-  let library = files.homeDirectoryForCurrentUser.appendingPathComponent("Library")
-  let store = Store(root: library.appendingPathComponent("Application Support/Suzuri/Dictionaries"))
-  if action == "monthly-on" || action == "monthly-off" {
-    let agent = library.appendingPathComponent(
-      "LaunchAgents/com.ekeminusyou.suzuri.dictionary-update.plist")
-    try schedule(action == "monthly-on", agent: agent) { try run("/bin/launchctl", $0) }
-    return
-  }
-  try files.createDirectory(at: store.root, withIntermediateDirectories: true)
-  let fd = open(store.root.appendingPathComponent("lock").path, O_CREAT | O_RDWR, 0o600)
-  guard fd >= 0 else { throw Failure("Cannot open lock") }
-  defer { close(fd) }
-  guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw Failure("Update in progress") }
-  switch action {
-  case "check", "update":
-    try store.update(checkOnly: action == "check")
-    return
-  case "rollback": try store.rollback()
-  case "bundled":
-    if (try? store.state()) == nil {
-      try JSONEncoder().encode(Selection()).write(to: store.manifest, options: .atomic)
-    } else if try store.state().current != nil {
-      try store.activate(nil)
+public func command(_ action: String, dictionary: String? = nil) throws {
+  let kinds: [StandardDictionary]
+  if let dictionary {
+    guard let kind = StandardDictionary(rawValue: dictionary) else {
+      throw Failure("Unknown dictionary")
     }
-  case "status": break
-  default:
-    throw Failure("Usage: suzuri-dict status|check|update|rollback|bundled|monthly-on|monthly-off")
+    kinds = [kind]
+  } else {
+    kinds = StandardDictionary.allCases
   }
-  let state = try store.state()
-  for (label, item) in [("current", state.current), ("previous", state.previous)] {
-    print(label, item?.blob ?? "bundled", store.valid(item) ? "ok" : "invalid")
+  for kind in kinds {
+    let source = StandardStore(kind)
+    let store = source.store
+    switch action {
+    case "status":
+      let state = try store.state()
+      print(kind.name, state.disabled == true ? "disabled" : "enabled")
+      for (label, item) in [("current", state.current), ("previous", state.previous)] {
+        print(
+          label, item?.blob ?? (kind == .skk ? "bundled" : "none"),
+          store.valid(item) ? "ok" : "invalid")
+      }
+    case "update", "check":
+      if dictionary == nil, try !source.status().enabled { continue }
+      if action == "check" {
+        print(
+          kind.name,
+          try source.locked { try store.update(kind, checkOnly: true) } ? "Available" : "Up to date"
+        )
+      } else {
+        print(kind.name, try source.update() ? "Updated" : "Up to date")
+      }
+    case "rollback":
+      if try dictionary != nil || source.status().canRollback { try source.rollback() }
+    case "bundled":
+      try source.locked { if try store.state().current != nil { try store.activate(nil) } }
+    default:
+      throw Failure(
+        "Usage: suzuri-dict status|check|update|rollback|bundled [skk|wiktionary|mozc|jawiki]")
+    }
   }
 }

@@ -14,12 +14,12 @@ let package = Package(
     .executableTarget(name: "zenzbench", dependencies: ["SuzuriZenz"]),
     .target(name: "SuzuriCore"),
     .systemLibrary(name: "CZstd", pkgConfig: "libzstd", providers: [.brew(["zstd"])]),
-    .target(name: "SuzuriHistory", dependencies: ["SuzuriCore", "CZstd", "SuzuriZenz"]),
+    .target(name: "SuzuriHistory", dependencies: ["SuzuriDictionary", "SuzuriCore", "CZstd", "SuzuriZenz"]),
     .target(name: "SuzuriInput", dependencies: ["SuzuriCore"]),
     .testTarget(name: "SuzuriInputTests", dependencies: ["SuzuriInput", "SuzuriCore"]),
     .executableTarget(
       name: "SuzuriIME", dependencies: ["SuzuriCore", "SuzuriInput", "SuzuriHistory", "SuzuriZenz"]),
-    .executableTarget(name: "SuzuriSettings", dependencies: ["SuzuriCore", "SuzuriHistory"]),
+    .executableTarget(name: "SuzuriSettings", dependencies: ["SuzuriDictionary", "SuzuriCore", "SuzuriHistory"]),
     .executableTarget(name: "suzuri", dependencies: ["SuzuriCore", "SuzuriZenz", "SuzuriHistory"]),
     .testTarget(
       name: "SuzuriCoreTests", dependencies: ["SuzuriCore", "SuzuriZenz", "SuzuriHistory"]),
