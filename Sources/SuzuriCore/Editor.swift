@@ -136,7 +136,15 @@ public struct Editor: Sendable {
   public var spacing = true
   public var dictionary = [String: [String]]()
   public private(set) var direct = false
-  private var beforeAbbrev: (strokes: [Stroke], cursor: Int, direct: Bool, script: Action?)?
+  private struct AbbreviationStart: Sendable {
+    var input: Composition
+    let display: CompositionDisplay
+    let start: Int
+    let count: Int
+    let direct: Bool
+    let script: Action?
+  }
+  private var beforeAbbrev: AbbreviationStart?
   private var removal: (key: String, word: String, answer: String)?
   package var confirmingRemoval: Bool { removal != nil }
   package var completionHint: String?
@@ -182,6 +190,7 @@ public struct Editor: Sendable {
       activity = InputActivity()
       deletion = nil
       input.discardTiming()
+      beforeAbbrev?.input.discardTiming()
     }
     timing = token.map { TypingTime(token: $0, seconds: time, sequence: sequence) }
   }
@@ -429,23 +438,51 @@ public struct Editor: Sendable {
   private mutating func invalidate() {
     generation += 1
   }
-  private mutating func edit(_ range: Range<Int>, _ replacement: [Stroke]) {
+  private mutating func changedInput() {
     completionHint = nil
     completion = nil
+    deferredMenu = nil
+    pendingSteps = 0
     readingOnly = false
-    let inserted =
-      abbrev
-      ? replacement.map { Stroke(char: $0.char, kind: .literal, abbreviation: true) }
-      : replacement
-    input.replace(range, with: inserted)
     choices = []
-    let fresh = parsed()
-    display.refresh(
-      fresh, editing: range, delta: inserted.count - range.count,
-      live: converting && live && script == nil)
+    previewChoices = false
     invalidate()
+  }
+
+  private mutating func apply(_ change: CompositionEdit) {
+    input.apply(change)
+    display.refresh(parsed(), after: change, live: converting && live && script == nil)
+    changedInput()
     if strokes.isEmpty { manual = false }
   }
+
+  private mutating func insertStroke(_ stroke: Stroke) {
+    if abbrev {
+      apply(.init(cursor..<cursor, [Stroke(char: stroke.char, kind: .literal, abbreviation: true)]))
+    } else if converting {
+      apply(input.insertion([stroke], rules: rules))
+    } else {
+      apply(.init(cursor..<cursor, [stroke]))
+    }
+  }
+
+  private func trackDeletion(_ change: CompositionEdit, rendered: Bool) -> TypingDeletion? {
+    let range = change.range
+    guard !abbrev, !registering, let timing, !range.isEmpty,
+      strokes[range].allSatisfy({ $0.timing?.token == timing.token })
+    else { return nil }
+    let key = range.count == 1 ? rules.inputID(strokes[range.lowerBound].char) : nil
+    var ruleID: Int?
+    if rendered && change.replacement.isEmpty, let rule = rules.match(strokes[range]),
+      rule.measurable, rule.consumed == range.count, rule.reading.count == 1
+    {
+      ruleID = rules.index(of: rule)
+    }
+    guard key != nil || ruleID != nil else { return nil }
+    return TypingDeletion(
+      target: .init(key: key, rule: ruleID), time: timing, layout: rules.layoutID)
+  }
+
   private mutating func clear() {
     removal = nil
     session = UUID()
@@ -485,7 +522,7 @@ public struct Editor: Sendable {
     measure(upTo: cut)
     let rest = Array(strokes.dropFirst(cut))
     clear()
-    if !rest.isEmpty { edit(0..<0, rest) }
+    if !rest.isEmpty { apply(.init(0..<0, rest)) }
     return verbatim(text)
   }
 
@@ -553,7 +590,7 @@ public struct Editor: Sendable {
         lookup(.init(key: $0, app: app, session: session, operation: .alternatives)) ?? []
       }.filter { seen.insert($0).inserted }
     }
-    edit(0..<0, reading.map { Stroke(char: $0) })
+    apply(.reading(reading, replacing: 0..<0))
     display.parts = parsed().merged(selected)
     menu = Menu(
       target: 0..<strokes.count, options: options(display.parts, whole: true), whole: true)
@@ -593,7 +630,7 @@ public struct Editor: Sendable {
       let events = selecting ? commit() : []
       converting = true
       let prefix = active && cursor == strokes.count && strokes.first?.char != ">"
-      edit(cursor..<cursor, [Stroke(char: ch)])
+      insertStroke(Stroke(char: ch))
       if prefix { return events + act(.space) }
       return events
     }
@@ -645,7 +682,7 @@ public struct Editor: Sendable {
       stroke.correction = deletion.target
     }
     deletion = nil
-    edit(cursor..<cursor, [stroke])
+    insertStroke(stroke)
     if input.okuriStart != nil {
       display.parts = parsed()
       if splitOkuri(display.parts) != nil { effects += act(.space) }
@@ -768,7 +805,9 @@ public struct Editor: Sendable {
         guard !keys.isEmpty else { return abbrev ? [] : [.pass] }
         index = action == .complete ? 0 : keys.count - 1
       }
-      edit(range, keys[index].map { Stroke(char: $0, kind: abbrev ? .literal : .key) })
+      apply(
+        abbrev
+          ? .abbreviation(keys[index], replacing: range) : .reading(keys[index], replacing: range))
       completion = (keys, index)
       return []
     }
@@ -802,7 +841,7 @@ public struct Editor: Sendable {
       switch action {
       case .backspace where start == cursor, .cancel:
         input.okuriStart = nil
-        edit(start..<cursor, [])
+        apply(.init(start..<cursor, []))
         return []
       case .space where start == cursor:
         input.okuriStart = nil
@@ -812,19 +851,19 @@ public struct Editor: Sendable {
         if splitOkuri(display.parts) == nil { return [] }
       }
     }
-    if let prior = beforeAbbrev, action == .backspace,
-      strokes == prior.strokes || !active
-    {
-      beforeAbbrev = nil
-      direct = prior.direct
-      script = prior.script
-      invalidate()
-      return hasMarkedText ? [] : [.clear]
+    if let prior = beforeAbbrev, action == .backspace, abbreviationRange?.isEmpty == true {
+      return cancelAbbreviation(prior)
     }
     if action == .abbrev {
       guard !abbrev else { return [] }
       let effects = plain || selecting ? commit() : []
-      beforeAbbrev = (strokes, cursor, direct, script)
+      let original = input
+      let preview = display
+      let split = input.insertion([], rules: rules)
+      if !split.range.isEmpty { apply(split) }
+      beforeAbbrev = AbbreviationStart(
+        input: original, display: preview,
+        start: cursor, count: strokes.count, direct: direct, script: script)
       direct = false
       script = nil
       invalidate()
@@ -897,20 +936,17 @@ public struct Editor: Sendable {
               exceptions: []))
         ]
       }
-      edit(cursor..<cursor, [Stroke(char: " ", kind: .literal)])
+      insertStroke(Stroke(char: " ", kind: .literal))
       return []
     }
     if action == .undo && !selecting && !abbrev, let (event, prior, old) = previous {
       converting = true
       input.prepend(prior)
       display.prepend(event, offset: prior.strokes.count)
-      choices = []
-      completion = nil
-      completionHint = nil
+      changedInput()
       context = old
       previous = nil
       manual = event.manual || manual
-      invalidate()
       return [.undo(event.id, event.text)]
     }
     if action == .reconvert && !active && !abbrev { return [.reconvert] }
@@ -971,68 +1007,18 @@ public struct Editor: Sendable {
       if target < 0 || target > strokes.count { return commit() + [.pass] }
       cursor = target
     case .backspace, .delete:
-      let layout = render(display.parts)
-      if !abbrev && layout.spaces.contains(cursor) {
-        display.exceptions.insert(cursor)
+      let rendered = converting && !abbrev && input.okuriStart == nil
+      let source = rendered ? (render(display.parts), display.parts) : nil
+      switch input.removal(backward: action == .backspace, rendered: source) {
+      case .gap(let position):
+        display.exceptions.insert(position)
         manual = true
-        return []
+      case .replace(let change, let measurable):
+        deletion = !wasSelecting && measurable ? trackDeletion(change, rendered: rendered) : nil
+        apply(change)
+        if !hasMarkedText { return [.clear] }
+      case nil: break
       }
-      let backward = action == .backspace
-      func trackDeletion(_ range: Range<Int>, whole: Bool = false) -> TypingDeletion? {
-        guard !wasSelecting, !abbrev, !registering, let timing, !range.isEmpty,
-          strokes[range].allSatisfy({ $0.timing?.token == timing.token })
-        else { return nil }
-        let key = range.count == 1 ? rules.inputID(strokes[range.lowerBound].char) : nil
-        var ruleID: Int?
-        if whole, let rule = rules.match(strokes[range]), rule.measurable,
-          rule.consumed == range.count, rule.reading.count == 1
-        {
-          ruleID = rules.index(of: rule)
-        }
-        guard key != nil || ruleID != nil else { return nil }
-        return TypingDeletion(
-          target: .init(key: key, rule: ruleID), time: timing, layout: rules.layoutID)
-      }
-      if converting && !abbrev && input.okuriStart == nil {
-        // A rendered character can cover several strokes, or just part of
-        // one AZIK expansion. Keep the surviving surface of the edited piece.
-        let target = (layout.positions[cursor] ?? layout.text.count) - (backward ? 1 : 0)
-        guard target >= 0, target < layout.text.count else { return [] }
-        guard
-          let part = display.parts.first(where: {
-            (layout.positions[$0.range.upperBound] ?? 0) > target
-          }), let end = layout.positions[part.range.upperBound]
-        else { return [] }
-        let editable = input.canEditReading(of: part)
-        // A script-only prediction has a lossless character mapping. Keep its
-        // surface until the next preview, but submit the original kana.
-        let mapped =
-          editable && part.text != part.reading && part.text.count == part.reading.count
-          && part.reading.applyingTransform(.hiraganaToKatakana, reverse: false) == part.text
-        var remaining = (mapped ? part.reading : part.text).map { ch in
-          let kana = editable && (("ぁ"..."ゖ").contains(ch) || ch == "ー")
-          return Stroke(char: ch, kind: kana ? .retainedKana : .literal)
-        }
-        let index = remaining.count - (end - target)
-        guard remaining.indices.contains(index) else { return [] }
-        if part.text == part.reading && !part.fixed {
-          deletion = trackDeletion(part.range, whole: remaining.count == 1)
-        }
-        remaining.remove(at: index)
-        edit(part.range, remaining)
-        if mapped {
-          var surface = Array(part.text)
-          surface.remove(at: index)
-          display.retainSurface(surface, at: part.range.lowerBound)
-        }
-        cursor = part.range.lowerBound + index
-      } else {
-        let i = cursor - (backward ? 1 : 0)
-        guard strokes.indices.contains(i) else { return [] }
-        deletion = trackDeletion(i..<i + 1)
-        edit(i..<i + 1, [])
-      }
-      if !hasMarkedText { return [.clear] }
     case .kana, .halfKana, .wide:
       let kana = input.parse(rules, in: strokes.indices)
       var value =
@@ -1058,9 +1044,9 @@ public struct Editor: Sendable {
 extension Editor {
   private var abbreviationRange: Range<Int>? {
     guard let prior = beforeAbbrev else { return nil }
-    let end = prior.cursor + strokes.count - prior.strokes.count
-    guard end >= prior.cursor, end <= strokes.count else { return nil }
-    return prior.cursor..<end
+    let end = prior.start + strokes.count - prior.count
+    guard end >= prior.start, end <= strokes.count else { return nil }
+    return prior.start..<end
   }
 
   private var registrationKeyName: String {
@@ -1108,6 +1094,16 @@ extension Editor {
     AbbreviationQuery(key: registrationKeyName, app: app, session: session, operation: operation)
   }
 
+  private mutating func cancelAbbreviation(_ prior: AbbreviationStart) -> [Effect] {
+    input = prior.input
+    display = prior.display
+    direct = prior.direct
+    script = prior.script
+    beforeAbbrev = nil
+    changedInput()
+    return hasMarkedText ? [] : [.clear]
+  }
+
   private mutating func abbreviationAction(_ action: Action, lookup: AbbreviationLookup?)
     -> [Effect]?
   {
@@ -1127,12 +1123,7 @@ extension Editor {
       }
     }
     switch action {
-    case .cancel:
-      edit(range, [])
-      beforeAbbrev = nil
-      direct = prior.direct
-      script = prior.script
-      return hasMarkedText ? [] : [.clear]
+    case .cancel: return cancelAbbreviation(prior)
     case .left where cursor == range.lowerBound, .right where cursor == range.upperBound,
       .delete where cursor == range.upperBound,
       .backspace where !range.isEmpty && cursor == range.lowerBound:
@@ -1171,7 +1162,7 @@ extension Editor {
     guard let range = abbreviationRange else { return [] }
     menu = nil
     if let replacement {
-      edit(range, replacement.map { Stroke(char: $0, kind: .literal) })
+      apply(.abbreviation(replacement, replacing: range))
     }
     if converting {
       beforeAbbrev = nil

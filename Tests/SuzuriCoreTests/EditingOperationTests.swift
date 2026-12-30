@@ -1,0 +1,63 @@
+import Testing
+
+@testable import SuzuriCore
+
+struct EditingOperationTests {
+  @Test(arguments: [true, false])
+  func insertionIntoExpansionAndSymmetricRemoval(live: Bool) throws {
+    var e = try editor()
+    e.live = live
+    e.feed("kyp")
+    _ = e.act(.left)
+    let old = try #require(e.request)
+    e.feed("ha")
+    #expect(e.marked == "きょはう" && e.caret == 3)
+    e.receive(Response([old.pieces.merged("今日")]), for: old)
+    var forward = e
+    _ = forward.act(.left)
+    _ = forward.act(.left)
+    _ = forward.act(.delete)
+    _ = e.act(.backspace)
+    let job = try #require(e.request)
+    #expect(e.marked == "きょう" && e.caret == 2)
+    #expect(forward.request?.pieces == job.pieces && forward.cursor == e.cursor)
+    #expect(job.pieces.filter(\.fixed).isEmpty)
+  }
+
+  @Test func literalInsertionPreservesBothHalvesOfRule() throws {
+    var e = Editor(rules: try Rules("ab,あいうえ"))
+    e.feed(":ab")
+    _ = e.act(.left)
+    _ = e.act(.explicitSpace)
+    #expect(e.marked == "あい うえ" && e.caret == 3)
+    _ = e.act(.backspace)
+    #expect(e.marked == "あいうえ" && e.caret == 2)
+    #expect(e.request?.pieces.filter(\.fixed).isEmpty == true)
+  }
+
+  @Test func automaticGapsInsideOnePredictionDoNotShiftDeletionTarget() throws {
+    var e = Editor(rules: try Rules(""))
+    e.feed(":あいうえおかきくけこ")
+    let request = try #require(e.request)
+    e.receive(Response([request.pieces.merged("文中ABC末尾")]), for: request)
+    #expect(e.marked == "文中 ABC 末尾")
+    _ = e.act(.home)
+    _ = e.act(.delete)
+    #expect(e.marked == "中 ABC 末尾" && e.caret == 0)
+  }
+
+  @Test func completionUsesReadingsAndInvalidatesDeferredMenu() throws {
+    var e = Editor(rules: try Rules("ka,か\nく,け"))
+    e.feed(":ka")
+    _ = e.act(.space)
+    let request = try #require(e.request)
+    e.deferMenu()
+    _ = e.act(.complete) { _ in ["かく", "かこ"] }
+    e.receive(Response([request.pieces.merged("蚊")]), for: request)
+    #expect(!e.activityPending && !e.selecting && e.marked == "かく")
+    _ = e.act(.complete)
+    #expect(e.marked == "かこ" && e.cursor == 2)
+    _ = e.act(.backspace)
+    #expect(e.marked == "か" && e.cursor == 1)
+  }
+}

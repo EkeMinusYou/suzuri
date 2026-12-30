@@ -38,23 +38,15 @@ struct Composition: Sendable {
     for i in strokes.indices { strokes[i].timing = nil }
   }
 
-  mutating func replace(_ range: Range<Int>, with replacement: [Stroke]) {
-    let delta = replacement.count - range.count
+  mutating func apply(_ edit: CompositionEdit) {
     selections = selections.compactMap { selection in
-      var item = selection
-      let span = item.piece.range
-      if span.upperBound <= range.lowerBound { return item }
-      guard span.lowerBound >= range.upperBound else { return nil }
-      item.piece.range = span.lowerBound + delta..<span.upperBound + delta
-      return item
+      edit.preserving(selection.piece).map { Selection(piece: $0, reason: selection.reason) }
     }
     boundaries = boundaries.compactMap { boundary in
-      if boundary.offset < range.lowerBound { return boundary }
-      guard boundary.offset > range.upperBound else { return nil }
-      return Boundary(offset: boundary.offset + delta, okuri: boundary.okuri)
+      edit.boundary(boundary.offset).map { Boundary(offset: $0, okuri: boundary.okuri) }
     }
-    strokes.replaceSubrange(range, with: replacement)
-    cursor = range.lowerBound + replacement.count
+    strokes.replaceSubrange(edit.range, with: edit.replacement)
+    cursor = edit.cursor
   }
 
   // Only explicit user choices can constrain future predictions. Literals already
@@ -150,25 +142,13 @@ struct CompositionDisplay: Sendable {
   var parts = [Piece]()
   var exceptions = Set<Int>()
 
-  // Replacement strokes for retained characters each occupy one display piece.
-  mutating func retainSurface(_ surface: [Character], at offset: Int) {
-    guard !surface.isEmpty, let start = parts.firstIndex(where: { $0.range.lowerBound == offset })
-    else { return }
-    for (i, ch) in surface.enumerated() {
-      parts[start + i].text = String(ch)
-    }
-  }
-
   mutating func prepend(_ event: Commit, offset: Int) {
     parts = event.parts + parts.map { $0.shifted(by: offset) }
     exceptions = event.exceptions.union(exceptions.map { $0 + offset })
   }
 
-  mutating func refresh(_ fresh: [Piece], editing range: Range<Int>, delta: Int, live: Bool) {
-    exceptions = Set(
-      exceptions.compactMap {
-        $0 < range.lowerBound ? $0 : ($0 > range.upperBound ? $0 + delta : nil)
-      })
+  mutating func refresh(_ fresh: [Piece], after edit: CompositionEdit, live: Bool) {
+    exceptions = Set(exceptions.compactMap(edit.boundary))
     // Reuse only a prefix with the same reading and an intact stroke boundary.
     // A longer match or a carry rule can change the reading before the edit.
     var oldEnd = parts.endIndex
@@ -176,7 +156,7 @@ struct CompositionDisplay: Sendable {
     while live && oldEnd > 0 && newEnd > 0 {
       let old = parts[oldEnd - 1].range.upperBound
       let new = fresh[newEnd - 1].range.upperBound
-      if old > range.lowerBound || old > new {
+      if old > edit.range.lowerBound || old > new {
         oldEnd -= 1
       } else if new > old {
         newEnd -= 1
@@ -190,6 +170,12 @@ struct CompositionDisplay: Sendable {
       parts.replaceSubrange(oldEnd..., with: fresh[newEnd...])
     } else {
       parts = fresh
+    }
+    if let surface = edit.surface {
+      for i in parts.indices {
+        let index = parts[i].range.lowerBound - edit.range.lowerBound
+        if surface.indices.contains(index) { parts[i].text = String(surface[index]) }
+      }
     }
   }
 }

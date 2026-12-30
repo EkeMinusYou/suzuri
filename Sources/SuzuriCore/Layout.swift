@@ -6,7 +6,8 @@ struct Layout {
       #"https?://[a-zA-Z0-9./_~:?&=%+#-]+|[0-9]+(?:[.][0-9]+)?[a-zA-Z]*|[a-zA-Z]+[a-zA-Z0-9_]*|[ぁ-ゖゝゞァ-ヺーヽヾ一-鿿々]+"#
   )
   var positions = [0: 0]
-  var spaces = Set<Int>()
+  // Display character index to the source boundary that suppresses this gap.
+  var spaces = [Int: Int]()
   var text = ""
 
   // Keep these offsets in the regex engine's UTF-16 units until the rendering pass.
@@ -48,8 +49,8 @@ struct Layout {
             let boundary = lower + i * piece.range.count / max(1, count)
             if !exceptions.contains(boundary) {
               text.append(" ")
+              spaces[position] = boundary
               position += 1
-              spaces.insert(boundary)
             }
           }
           text.append(c)
