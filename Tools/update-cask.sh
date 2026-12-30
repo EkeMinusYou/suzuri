@@ -7,9 +7,9 @@ version=${tag#v}
 repo=EkeMinusYou/suzuri
 name="Suzuri-$version-arm64.zip"
 asset=$(gh api "repos/$repo/releases/tags/$tag" | jq -er --arg name "$name" '.assets[] | select(.name == $name and .state == "uploaded")')
-id=$(jq -er '.id' <<<"$asset")
+url=$(jq -er '.browser_download_url' <<<"$asset")
 digest=$(jq -er '.digest | sub("^sha256:";"")' <<<"$asset")
-[[ $id =~ ^[0-9]+$ && $digest =~ ^[0-9a-f]{64}$ ]]
+[[ $url == "https://github.com/$repo/releases/download/$tag/$name" && $digest =~ ^[0-9a-f]{64}$ ]]
 test "$(gh release view -R "$repo" --json tagName --jq .tagName)" = "$tag"
 mkdir -p "$tap/Casks"
 cat > "$tap/Casks/suzuri.rb" <<RUBY
@@ -18,11 +18,7 @@ cask "suzuri" do
   version "$version"
   sha256 "$digest"
 
-  url "https://api.github.com/repos/$repo/releases/assets/$id",
-      header: [
-        "Accept: application/octet-stream",
-        "Authorization: Bearer #{ENV["HOMEBREW_GITHUB_API_TOKEN"]}",
-      ]
+  url "https://github.com/$repo/releases/download/v#{version}/Suzuri-#{version}-arm64.zip"
   name "Suzuri"
   desc "Local Japanese input method for Apple Silicon"
   homepage "https://github.com/$repo"
@@ -33,7 +29,6 @@ cask "suzuri" do
 
   depends_on arch: :arm64
   depends_on macos: :tahoe
-  container type: :zip
 
   input_method "Suzuri.app"
 end

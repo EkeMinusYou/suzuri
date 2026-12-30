@@ -6,14 +6,14 @@ macOS 向けのローカル日本語 IME。現在は Apple Silicon 用の開発�
 
 ## Homebrew でインストール
 
-Apple Silicon、macOS 26 以降。非公開の [専用 Tap](https://github.com/EkeMinusYou/homebrew-suzuri) と Suzuri の読み取り権限、GitHub CLI の認証、GitHub 用 SSH の設定が必要。
+Apple Silicon、macOS 26 以降。[専用 Tap](https://github.com/EkeMinusYou/homebrew-suzuri) の初回登録には SSH の読み取り権限が必要。アプリは公開リリースから取得する。
 
 ```sh
 brew tap EkeMinusYou/suzuri git@github.com:EkeMinusYou/homebrew-suzuri.git
-HOMEBREW_GITHUB_API_TOKEN="$(gh auth token)" brew install --cask EkeMinusYou/suzuri/suzuri
+brew install --cask EkeMinusYou/suzuri/suzuri
 ```
 
-手動版がある場合は、別の入力ソースに切り替え、既存の `~/Library/Input Methods/Suzuri.app` を退避してから実行する。インストール後は [かな規則を設定](#設定) し、必要に応じてログインし直して入力ソースに Suzuri を追加する。アドホック署名で Apple の公証は受けていないため、macOS が起動を制限する場合がある。更新は `brew update` の後、同じ環境変数を指定して `brew upgrade --cask EkeMinusYou/suzuri/suzuri` を実行する。
+手動版がある場合は、別の入力ソースに切り替え、既存の `~/Library/Input Methods/Suzuri.app` を退避してから実行する。インストール後は [かな規則を設定](#設定) し、必要に応じてログインし直して入力ソースに Suzuri を追加する。アドホック署名で Apple の公証は受けていないため、macOS が起動を制限する場合がある。更新は `brew update` の後、`brew upgrade --cask EkeMinusYou/suzuri/suzuri` を実行する。
 
 [Release](.github/workflows/release.yml) は `v0.1.0` 形式のタグの push で起動する。検証済み ZIP と SHA-256 を GitHub Releases に配置し、実際のアセットを Homebrew でテストしてから Tap を更新する。Tap への書き込みには専用の Deploy Key を Actions Secret `TAP_DEPLOY_KEY` として使用する。手動実行は既定で検証のみ。`tap_only` を選ぶと main から最新リリースの Cask 更新だけを再実行できる。
 

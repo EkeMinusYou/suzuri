@@ -96,17 +96,12 @@ jobs:
           git -C tap add Casks/suzuri.rb README.md
           git -C tap diff --cached --quiet || git -C tap commit -m "Update Suzuri to $TAG"
       - name: Install the release with Homebrew in an isolated directory
-        env:
-          HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
         run: |
+          unset HOMEBREW_GITHUB_API_TOKEN GH_TOKEN GITHUB_TOKEN
           brew tap EkeMinusYou/suzuri "$PWD/tap"
           if brew help trust >/dev/null 2>&1; then brew trust --cask EkeMinusYou/suzuri/suzuri; fi
           mkdir -p "$RUNNER_TEMP/Input Methods"
           brew install --cask --input-methoddir="$RUNNER_TEMP/Input Methods" EkeMinusYou/suzuri/suzuri
-          if grep -rFq "$HOMEBREW_GITHUB_API_TOKEN" "$(brew --caskroom)/suzuri/.metadata"; then
-            echo "Unexpected credential in installed Cask metadata" >&2
-            exit 1
-          fi
           Tools/check-app.sh "$RUNNER_TEMP/Input Methods/Suzuri.app"
       - name: Publish the tested Cask
         run: git -C tap push origin HEAD:main
