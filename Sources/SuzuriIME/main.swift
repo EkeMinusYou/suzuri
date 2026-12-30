@@ -1,3 +1,4 @@
+import Carbon
 @preconcurrency import InputMethodKit
 import SuzuriCore
 import SuzuriHistory
@@ -132,6 +133,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
       editor.dictionary[pair[0]]?.removeAll { $0 == pair[1] }
     } catch { NSSound.beep() }
   }
+  private var learningAllowed = false
   private var preferenceTime = Date.distantPast
   private var preferences = Preferences()
   private let draft = DraftState(Editor(rules: try! Rules("")))
@@ -158,6 +160,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
       preferences = (try? LocalOptions.load().preferences) ?? Preferences()
       preferenceTime = Date()
     }
+    learningAllowed = settings.learning && loader.diagnostic == nil
     if loader.diagnostic == nil { preferences.apply(to: &settings) }
     if !focused || editor.app != id || settings.direct != initialMode {
       editor = Editor(rules: settings.rules, app: id, direct: settings.direct)
@@ -169,7 +172,17 @@ final class Controller: IMKInputController, @unchecked Sendable {
     editor.autoCommit = settings.autoCommit
     editor.spacing = settings.spacing
   }
+  private func beginStatistics(_ input: IMKTextInput, event: NSEvent? = nil) {
+    let token = TypingRecorder.shared.token
+    let enabled =
+      token != nil && learningAllowed && settings.learning && !editor.app.isEmpty
+      && !editor.registering && event?.isARepeat != true && !IsSecureEventInputEnabled()
+      && input.bundleIdentifier() == editor.app
+    editor.beginTypingEvent(at: event?.timestamp ?? 0, token: enabled ? token : nil)
+  }
   private func save(_ events: [Effect]) {
+    let samples = editor.takeTypingSamples()
+    if !samples.isEmpty { TypingRecorder.shared.append(samples, layout: settings.rules.layoutID) }
     guard
       events.contains(where: {
         if case .commit = $0 { return true }
@@ -212,8 +225,8 @@ final class Controller: IMKInputController, @unchecked Sendable {
         }
       })
     else { return false }
-    let revision = draft.revision
     save(effects)
+    let revision = draft.revision
     let handled = delivery.send(editor)
     guard revision == draft.revision else { return handled }
     let current = editor.hasMarkedText ? DraftOwner(input) : nil
@@ -276,6 +289,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
         switch owner.status(in: input) {
         case .ended: abandon()
         case .outside:
+          beginStatistics(input)
           let events = editor.commit()
           _ = update(input, events)
         case .current: canDefer = true
@@ -302,6 +316,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
         editor.breakAdjacency()
         return false
       }
+      beginStatistics(input, event: event)
       let prior = editor
       let config = settings
       if editor.registering, key.name == "ctrl-y" {
@@ -334,6 +349,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
         abandon()
         return
       }
+      beginStatistics(target)
       let effects = editor.commit()
       _ = update(target, effects)
     }
@@ -343,6 +359,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
     MainActor.assumeIsolated {
       work?.cancel()
       if let target = (source as? IMKTextInput) ?? client(), owner?.status(in: target) != .ended {
+        beginStatistics(target)
         let effects = editor.blur()
         save(effects)
         let delivery = draft.prepare { snapshot in
@@ -380,4 +397,5 @@ Task.detached(priority: .background) {
     try? await Task.sleep(for: .seconds(60))
   }
 }
+Task { await TypingRecorder.shared.run() }
 app.run()

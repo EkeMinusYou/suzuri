@@ -105,6 +105,48 @@ public struct Editor: Sendable {
     afterAbbreviation = false
   }
   private var strokes = [Stroke]()
+  private var timing: TypingTime?
+  private var sequence = 0
+  private var samples = [TypingSample]()
+
+  package mutating func beginTypingEvent(at time: Double, token: String?) {
+    sequence += 1
+    if timing != nil && token == nil {
+      for i in strokes.indices { strokes[i].timing = nil }
+    }
+    timing = token.map { TypingTime(token: $0, seconds: time, sequence: sequence) }
+  }
+
+  package mutating func takeTypingSamples() -> [TypingSample] {
+    defer { samples.removeAll() }
+    return samples
+  }
+
+  private mutating func measure(upTo end: Int) {
+    guard timing != nil, !abbrev, !registering, script != .wide else { return }
+    var start = 0
+    while start < end {
+      let limit = okuriStart.flatMap { $0 > start ? $0 : nil } ?? strokes.count
+      guard let rule = rules.match(strokes[start..<limit]) else {
+        start += 1
+        continue
+      }
+      defer { start += rule.consumed }
+      guard start + rule.consumed <= end, rule.measurable else { continue }
+      let keys = strokes[start..<(start + rule.keys.count)]
+      let times = keys.compactMap(\.timing)
+      guard times.count == keys.count, times.allSatisfy({ $0.token == timing?.token }) else {
+        continue
+      }
+      let intervals = zip(times, times.dropFirst()).compactMap { a, b -> Int? in
+        let delta = b.seconds - a.seconds
+        guard b.sequence == a.sequence + 1, delta > 0, delta <= 0.5 else { return nil }
+        return Int((delta * 1000).rounded())
+      }
+      samples.append(
+        TypingSample(rule: rules.index(of: rule), converting: converting, intervals: intervals))
+    }
+  }
   private var locked = [Piece]()
   private var segments = [Piece]()
   private var choices = [[Piece]]()
@@ -427,6 +469,7 @@ public struct Editor: Sendable {
     let cut = rules.pendingStart(strokes, pieces: segments)
     guard cut > 0 else { return [] }
     let text = segments.prefix { $0.range.upperBound <= cut }.map(\.text).joined()
+    measure(upTo: cut)
     let rest = Array(strokes.dropFirst(cut))
     clear()
     if !rest.isEmpty { edit(0..<0, rest) }
@@ -453,6 +496,7 @@ public struct Editor: Sendable {
       clear()
       return erase ? [.clear] : []
     }
+    measure(upTo: strokes.count)
     if !converting {
       let text = marked
       let literal = abbrev
@@ -465,6 +509,7 @@ public struct Editor: Sendable {
       contextID: suffixID(context), id: UUID(), app: app, parts: pieces, text: text,
       manual: manual || selecting,
       exceptions: exceptions)
+    if timing != nil { for i in strokes.indices { strokes[i].timing = nil } }
     previous = (event, strokes, context)
     context = String((context + event.text).suffix(64))
     clear()
@@ -571,7 +616,7 @@ public struct Editor: Sendable {
       }
       if let tail, "。！？".contains(tail), !")!?.".contains(ch) { effects = commit() }
     }
-    edit(cursor..<cursor, [Stroke(char: ch, literal: abbrev)])
+    edit(cursor..<cursor, [Stroke(char: ch, literal: abbrev, timing: abbrev ? nil : timing)])
     if okuriStart != nil {
       segments = parsed()
       if splitOkuri(segments) != nil { effects += act(.space) }
@@ -806,6 +851,7 @@ public struct Editor: Sendable {
       return insert(" ")
     }
     if plain && (action == .space || action == .explicitSpace) {
+      measure(upTo: strokes.count)
       let text = marked + " "
       clear()
       return verbatim(text)
@@ -1087,6 +1133,7 @@ extension Editor {
   private mutating func startRegistration() {
     guard canRegister else { return }
     var outer = self
+    outer.beginTypingEvent(at: 0, token: nil)
     outer.registrations = []
     outer.deferredMenu = nil
     outer.menu = nil

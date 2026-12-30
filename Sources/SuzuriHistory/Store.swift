@@ -84,6 +84,13 @@ public final class Store {
     try run("CREATE INDEX IF NOT EXISTS selection_key ON selections(reading,app,variant)")
     try run("CREATE TABLE IF NOT EXISTS epoch(value TEXT)")
     try run("INSERT INTO epoch SELECT '0' WHERE NOT EXISTS(SELECT 1 FROM epoch)")
+    try run("CREATE TABLE IF NOT EXISTS typing_consent(token TEXT NOT NULL)")
+    try run(
+      """
+      CREATE TABLE IF NOT EXISTS typing(
+        day INTEGER, layout TEXT, rule INTEGER, converting INTEGER, bucket INTEGER, n INTEGER,
+        PRIMARY KEY(day,layout,rule,converting,bucket)) WITHOUT ROWID
+      """)
     try setupDictionaries()
     generation = try epoch()
   }
@@ -202,6 +209,7 @@ public final class Store {
   public func reset() throws {
     let next = UUID().uuidString
     try transaction {
+      try clearTyping()
       try run("DELETE FROM scores")
       try run("DELETE FROM events")
       try run("DELETE FROM selections")

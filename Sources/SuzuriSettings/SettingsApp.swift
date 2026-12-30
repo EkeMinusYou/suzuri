@@ -119,6 +119,7 @@ private struct PreferencesView: View {
             }.disabled(selected == nil)
           }
         }.padding(20).tabItem { Label("辞書", systemImage: "books.vertical") }
+        TypingView().tabItem { Label("打鍵統計", systemImage: "chart.bar") }
         VStack(alignment: .leading, spacing: 18) {
           Text("iCloud Drive で Mac 間を同期").font(.headline)
           Toggle("個人辞書（読み、表記、注釈、削除情報）", isOn: $options.syncDictionary)

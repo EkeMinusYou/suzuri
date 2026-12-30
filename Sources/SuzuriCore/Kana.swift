@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public struct ConfigurationError: Error, CustomStringConvertible, Sendable {
@@ -8,13 +9,28 @@ public struct ConfigurationError: Error, CustomStringConvertible, Sendable {
 }
 
 public struct Rules: Sendable {
-  private var map = [String: (String, Int)]()
+  package struct Definition: Sendable {
+    package let keys: String
+    package let reading: String
+    package let consumed: Int
+    var measurable: Bool {
+      (1...4).contains(reading.count)
+        && reading.unicodeScalars.allSatisfy {
+          (0x3041...0x3096).contains($0.value) || (0x30a1...0x30fa).contains($0.value)
+            || $0.value == 0x30fc
+        }
+    }
+  }
+  package private(set) var layoutID: String
+  package private(set) var definitions: [Definition] = []
+  private var indices = [String: Int]()
   private var prefixes = Set<String>()
   private var longest = 1
   public var symbols: [String: String] = [
     ",": "、", ".": "。", "!": "！", "?": "？", "(": "（", ")": "）",
   ]
   public init(_ source: String) throws {
+    var map = [String: Definition]()
     for (i, line) in source.split(
       omittingEmptySubsequences: false, whereSeparator: { $0.isNewline }
     ).enumerated() {
@@ -29,11 +45,22 @@ public struct Rules: Sendable {
       let carry =
         fields.count == 5 && key.hasSuffix(fields[4]) && fields[4].count < key.count
         ? fields[4].count : 0
-      map[key] = (fields[1], key.count - carry)
+      map[key] = Definition(keys: key, reading: fields[1], consumed: key.count - carry)
       for n in 1..<key.count { prefixes.insert(String(key.prefix(n))) }
       longest = max(longest, key.count)
     }
+    definitions = map.values.sorted { $0.keys < $1.keys }
+    var hash = SHA256()
+    for (index, rule) in definitions.enumerated() {
+      indices[rule.keys] = index
+      hash.update(
+        data: Data(
+          "\(rule.keys.utf8.count):\(rule.keys)\(rule.reading.utf8.count):\(rule.reading):\(rule.consumed);"
+            .utf8))
+    }
+    layoutID = Data(hash.finalize()).base64EncodedString()
   }
+  func index(of rule: Definition) -> Int { indices[rule.keys]! }
   // A shorter complete rule (ch) must wait while a longer one (cho) is possible.
   func pendingStart(_ keys: [Stroke], pieces: [Piece]) -> Int {
     for part in pieces where keys.count - part.range.lowerBound < longest {
@@ -57,13 +84,13 @@ public struct Rules: Sendable {
     }
     return result
   }
-  func match(_ keys: ArraySlice<Stroke>) -> (String, Int)? {
-    var best: (String, Int)?
+  func match(_ keys: ArraySlice<Stroke>) -> Definition? {
+    var best: Definition?
     var s = ""
     for k in keys.prefix(longest) {
       if k.literal { break }
       s += String(k.char)
-      if let result = map[s] { best = result }
+      if let index = indices[s] { best = definitions[index] }
       if !prefixes.contains(s) { break }
     }
     return best
@@ -75,7 +102,7 @@ public struct Rules: Sendable {
     for start in stride(from: cursor - 1, through: max(0, cursor - longest + 1), by: -1) {
       if keys[start].literal { break }
       suffix = String(keys[start].char) + suffix
-      guard map[suffix] != nil else { continue }
+      guard indices[suffix] != nil else { continue }
       if locked.contains(where: { $0.range.overlaps(start..<cursor) }) { continue }
       let first = locked.last(where: { $0.range.upperBound <= start })?.range.upperBound ?? 0
       if start == first
@@ -95,7 +122,7 @@ public struct Rules: Sendable {
       let rest = keys[i..<range.upperBound]
       let (value, n): (String, Int)
       if let rule = match(rest) {
-        (value, n) = rule
+        (value, n) = (rule.reading, rule.consumed)
       } else {
         (value, n) = (stroke.literal ? raw : symbols[raw] ?? raw, 1)
       }
@@ -110,6 +137,7 @@ struct Stroke: Sendable, Equatable {
   let char: Character
   let literal: Bool
   var abbreviation = false
+  var timing: TypingTime?
 }
 public struct Piece: Sendable, Equatable {
   public var range: Range<Int>
