@@ -310,8 +310,10 @@ public struct Editor: Sendable {
     let layout = render(pieces)
     let end = layout.positions[menu?.target.upperBound ?? cursor] ?? layout.text.count
     let start = menu.flatMap { layout.positions[$0.target.lowerBound] } ?? end
+    // Keep cross-commit spacing in the replaceable mark, outside the word.
     let marker =
-      selecting ? "▼" : (converting || abbrev ? "▽" : "")
+      leadingSpace(for: layout.text, starts: startsWithAbbreviation)
+      + (selecting ? "▼" : (converting || abbrev ? "▽" : ""))
     let location = layout.text.prefix(start).utf16.count
     return (
       marker + layout.text,
@@ -417,14 +419,8 @@ public struct Editor: Sendable {
   }
   private func render(_ p: [Piece]) -> Layout {
     var excluded = display.exceptions
-    if converting, spacing, !abbrev, !selecting,
-      let pending = rules.pendingLatinPrefix(strokes, at: cursor),
-      let first = p.firstIndex(where: { $0.range.lowerBound == pending.lowerBound }),
-      let last = p.lastIndex(where: { $0.range.upperBound == cursor }), first <= last,
-      p[first...last].surface == String(strokes[pending].map(\.char))
-    {
-      excluded.insert(pending.lowerBound)
-      excluded.insert(pending.upperBound)
+    if converting && spacing {
+      rules.suppressRomajiGaps(in: p, strokes: strokes, exceptions: &excluded)
     }
     return Layout(p, spacing: spacing && converting, exceptions: excluded)
   }
@@ -494,13 +490,20 @@ public struct Editor: Sendable {
     changedBoundary = false
     invalidate()
   }
+  private var startsWithAbbreviation: Bool {
+    converting ? strokes.first?.abbreviation == true : abbrev
+  }
+
+  private func leadingSpace(for text: String, starts: Bool) -> String {
+    guard spacing, adjacent, starts || afterAbbreviation, !text.isEmpty else { return "" }
+    return Layout.boundaries(context + text).contains(context.utf16.count) ? " " : ""
+  }
+
   private mutating func spaced(_ text: String, starts: Bool = false, ends: Bool = false) -> String {
-    let insert =
-      spacing && adjacent && (starts || afterAbbreviation)
-      && Layout.boundaries(context + text).contains(context.utf16.count)
+    let prefix = leadingSpace(for: text, starts: starts)
     adjacent = true
     afterAbbreviation = ends
-    return insert ? " " + text : text
+    return prefix + text
   }
   private mutating func verbatim(_ raw: String, abbreviation: Bool = false) -> [Effect] {
     let text = spaced(raw, starts: abbreviation, ends: abbreviation)
@@ -548,7 +551,7 @@ public struct Editor: Sendable {
       return verbatim(text, abbreviation: literal)
     }
     let text = spaced(
-      marked, starts: strokes.first?.abbreviation == true, ends: strokes.last?.abbreviation == true)
+      marked, starts: startsWithAbbreviation, ends: strokes.last?.abbreviation == true)
     var event = Commit(
       contextID: suffixID(context), id: UUID(), app: app, parts: pieces, text: text,
       manual: manual || selecting,

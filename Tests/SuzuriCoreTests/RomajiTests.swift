@@ -53,3 +53,28 @@ private func exampleRules() throws -> Rules {
   latin.feed("de")
   #expect(latin.marked == "せい r で")
 }
+
+@Test func unresolvedRomajiInsideTheDraftDoesNotBecomeAnEnglishWord() throws {
+  let rules = try Rules("fu,ふ\nkya,きゃ\nyo,よ\nha,は")
+  for (keys, text) in [("fyo", "fよ"), ("hafyo", "はfよ"), ("hakyyo", "はkyよ")] {
+    var e = Editor(rules: rules)
+    for key in ":" + keys {
+      _ = e.type(key)
+      #expect(!e.marked.contains(" "))
+    }
+    #expect(e.marked == text)
+    let job = try #require(e.request)
+    e.receive(Converter().predict(job), for: job)
+    #expect(e.marked == text)
+    _ = e.act(.home)
+    #expect(e.marked == text)
+    _ = e.act(.end)
+    _ = e.act(.backspace)
+    #expect(e.marked == text.dropLast())
+  }
+  var e = Editor(rules: rules)
+  e.feed(":ha/f")
+  _ = e.act(.enter)
+  e.feed("yo")
+  #expect(e.marked == "は f よ")
+}

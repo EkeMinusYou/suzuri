@@ -150,10 +150,12 @@ func allReferenceRulesWorkInPlainInput() throws {
   var e = Editor(rules: try Rules("ha,は"))
   e.dictionary = ["abc": ["ABC"]]
   e.feed("ha:/abc")
+  #expect(e.presentation.text == " ▽abc")
   _ = e.act(.space)
   #expect(e.candidates == ["ABC"])
   _ = e.act(.enter)
   #expect(e.converting && !e.abbrev && e.marked == "ABC")
+  #expect(e.presentation.text == " ▽ABC")
   guard case .commit(let item) = e.act(.enter).first else {
     Issue.record("Expected a scoped commit")
     return

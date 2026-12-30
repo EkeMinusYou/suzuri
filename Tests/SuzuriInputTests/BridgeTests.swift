@@ -563,6 +563,7 @@ func abbreviationOnlyFollowsVerifiedText(prefix: String) throws {
     h.doc, editor: h.editor, key: slash, settings: h.settings, secure: false)
   if adjacent != true { h.editor.breakAdjacency() }
   h.type("/GitHub")
+  #expect(h.doc.body.string == prefix + (prefix == "は" ? " ▽GitHub" : "▽GitHub"))
   h.key("\r", code: 36)
   #expect(h.doc.body.string == prefix + (prefix == "は" ? " GitHub" : "GitHub"))
   #expect(h.doc.reads.count == (prefix.isEmpty ? 0 : 1))
@@ -599,9 +600,54 @@ func abbreviationOnlyFollowsVerifiedText(prefix: String) throws {
   #expect(!english.matches(h.doc, editor: h.editor, key: kana, settings: h.settings, secure: false))
 }
 
+@MainActor @Test func abbreviationGapIsPartOfTheMarkUntilCommit() throws {
+  var h = try Harness()
+  h.type("ha/")
+  #expect(h.doc.body.string == "は▽")
+  h.type("G")
+  #expect(h.doc.body.string == "は ▽G")
+  #expect(h.doc.marked == NSRange(location: 1, length: 3))
+  #expect(h.doc.selection == NSRange(location: 4, length: 0))
+  h.key("h", code: 4, flags: .control)
+  #expect(h.doc.body.string == "は▽")
+  h.type("GitHub")
+  h.key("", code: 53)
+  #expect(h.doc.body.string == "は" && h.doc.marked == missing)
+  h.type("/GitHub")
+  h.key("", code: 123)
+  #expect(h.doc.selection == NSRange(location: 8, length: 0))
+  h.key("\r", code: 36)
+  #expect(h.doc.body.string == "は GitHub" && h.doc.marked == missing)
+  h.type(":ha")
+  #expect(h.doc.body.string == "は GitHub ▽は")
+  h.key("\r", code: 36)
+  #expect(h.doc.body.string == "は GitHub は")
+}
+
+@MainActor @Test func abbreviationCandidateRecomputesOnlyTheAutomaticGap() throws {
+  var h = try Harness()
+  h.editor.dictionary["gh"] = ["GitHub", "ギットハブ"]
+  h.type("ha/gh")
+  h.key(" ", code: 49)
+  #expect(h.doc.body.string == "は ▼GitHub")
+  #expect(h.editor.utf16Selection == NSRange(location: 2, length: 6))
+  #expect(h.editor.candidates == ["GitHub", "ギットハブ"])
+  h.key(" ", code: 49)
+  #expect(h.doc.body.string == "は▼ギットハブ")
+  h.key("\r", code: 36)
+  #expect(h.doc.body.string == "はギットハブ")
+  h.type("/")
+  h.key(" ", code: 49, flags: .shift)
+  h.type("Swift")
+  #expect(h.doc.body.string == "はギットハブ▽ Swift")
+  h.key("\r", code: 36)
+  #expect(h.doc.body.string == "はギットハブ Swift")
+}
+
 @MainActor @Test func abbreviationSpacingAcrossCommits() throws {
   var h = try Harness()
   h.type("ha/GitHub")
+  #expect(h.doc.body.string == "は ▽GitHub")
   h.key("\r", code: 36)
   #expect(h.doc.body.string == "は GitHub")
   h.type("ha")
@@ -611,11 +657,13 @@ func abbreviationOnlyFollowsVerifiedText(prefix: String) throws {
   h.type(".")
   #expect(h.doc.body.string == "は GitHub は Swift。")
   h.type("/128GB")
+  #expect(h.doc.body.string.hasSuffix("。▽128GB"))
   h.key("\r", code: 36)
   h.type("ha")
   #expect(h.doc.body.string.hasSuffix("128GBは"))
   h.editor.spacing = false
   h.type("/abc")
+  #expect(h.doc.body.string.hasSuffix("は▽abc"))
   h.key("\r", code: 36)
   h.type("ha")
   #expect(h.doc.body.string.hasSuffix("はabcは"))

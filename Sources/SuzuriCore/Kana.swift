@@ -84,19 +84,32 @@ public struct Rules: Sendable {
     }
     return keys.count
   }
-  // A pending kana prefix can span several unconverted strokes, e.g. "ky".
-  func pendingLatinPrefix(_ keys: [Stroke], at end: Int) -> Range<Int>? {
-    guard longest > 1, end > 0 else { return nil }
-    var result: Range<Int>?
-    var suffix = ""
-    for i in stride(from: end - 1, through: max(0, end - longest + 1), by: -1) {
-      let key = keys[i]
-      guard key.kind == .key, key.char.isASCII, key.char.isLetter else { break }
-      suffix.insert(key.char, at: suffix.startIndex)
-      if prefixes.contains(suffix) { result = i..<end }
+  // A raw kana prefix may remain anywhere in the draft after further typing
+  // or cursor movement. Literal input and converted spellings are words.
+  func suppressRomajiGaps(in pieces: [Piece], strokes: [Stroke], exceptions: inout Set<Int>) {
+    guard longest > 1 else { return }
+    var prefix = ""
+    for piece in pieces {
+      let start = piece.range.lowerBound
+      guard !piece.fixed, piece.range.count == 1, strokes.indices.contains(start),
+        strokes[start].kind == .key, strokes[start].char.isASCII, strokes[start].char.isLetter,
+        piece.text == piece.reading, piece.text == String(strokes[start].char)
+      else {
+        prefix = ""
+        continue
+      }
+      // If another prefix starts before this one resolves, neither is a word.
+      prefix += piece.text
+      if !prefixes.contains(prefix) {
+        prefix = prefixes.contains(piece.text) ? piece.text : ""
+      }
+      if !prefix.isEmpty {
+        exceptions.insert(start)
+        exceptions.insert(piece.range.upperBound)
+      }
     }
-    return result
   }
+
   func match(_ keys: ArraySlice<Stroke>) -> Definition? {
     var best: Definition?
     var s = ""
