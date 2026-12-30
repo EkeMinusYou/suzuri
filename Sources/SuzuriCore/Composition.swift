@@ -150,6 +150,15 @@ struct CompositionDisplay: Sendable {
   var parts = [Piece]()
   var exceptions = Set<Int>()
 
+  // Replacement strokes for retained characters each occupy one display piece.
+  mutating func retainSurface(_ surface: [Character], at offset: Int) {
+    guard !surface.isEmpty, let start = parts.firstIndex(where: { $0.range.lowerBound == offset })
+    else { return }
+    for (i, ch) in surface.enumerated() {
+      parts[start + i].text = String(ch)
+    }
+  }
+
   mutating func prepend(_ event: Commit, offset: Int) {
     parts = event.parts + parts.map { $0.shifted(by: offset) }
     exceptions = event.exceptions.union(exceptions.map { $0 + offset })

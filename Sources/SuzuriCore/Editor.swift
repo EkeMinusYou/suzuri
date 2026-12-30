@@ -1004,7 +1004,12 @@ public struct Editor: Sendable {
           }), let end = layout.positions[part.range.upperBound]
         else { return [] }
         let editable = input.canEditReading(of: part)
-        var remaining = part.text.map { ch in
+        // A script-only prediction has a lossless character mapping. Keep its
+        // surface until the next preview, but submit the original kana.
+        let mapped =
+          editable && part.text != part.reading && part.text.count == part.reading.count
+          && part.reading.applyingTransform(.hiraganaToKatakana, reverse: false) == part.text
+        var remaining = (mapped ? part.reading : part.text).map { ch in
           let kana = editable && (("ぁ"..."ゖ").contains(ch) || ch == "ー")
           return Stroke(char: ch, kind: kana ? .retainedKana : .literal)
         }
@@ -1015,6 +1020,11 @@ public struct Editor: Sendable {
         }
         remaining.remove(at: index)
         edit(part.range, remaining)
+        if mapped {
+          var surface = Array(part.text)
+          surface.remove(at: index)
+          display.retainSurface(surface, at: part.range.lowerBound)
+        }
         cursor = part.range.lowerBound + index
       } else {
         let i = cursor - (backward ? 1 : 0)
