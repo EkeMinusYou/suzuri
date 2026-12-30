@@ -5,6 +5,11 @@ package struct DictionarySourceInfo: Identifiable, Sendable {
   package let id: String
   package let name: String
   package var enabled: Bool
+  package var origin: URL?
+  package var checked: Date?
+  package var updated: Date?
+  package var error: String?
+  package var canRollback = false
 }
 
 extension Store {
@@ -14,6 +19,11 @@ extension Store {
       "CREATE TABLE IF NOT EXISTS registrations(reading TEXT,word TEXT,PRIMARY KEY(reading,word))",
       "CREATE TABLE IF NOT EXISTS changes(reading TEXT,word TEXT,stamp REAL,removed INTEGER,PRIMARY KEY(reading,word))",
       "CREATE TABLE IF NOT EXISTS sources(id TEXT PRIMARY KEY,name TEXT,priority INTEGER,enabled INTEGER)",
+      """
+      CREATE TABLE IF NOT EXISTS source_updates(
+        id TEXT PRIMARY KEY,origin TEXT,digest TEXT,updated REAL,checked REAL,error TEXT,
+        previousDigest TEXT,previousDate REAL)
+      """,
       "CREATE TABLE IF NOT EXISTS entries(id TEXT,reading TEXT,word TEXT,note TEXT,PRIMARY KEY(id,reading,word))",
       "CREATE INDEX IF NOT EXISTS forwards ON entries(reading)",
       "CREATE INDEX IF NOT EXISTS backwards ON entries(word)",
@@ -83,8 +93,24 @@ extension Store {
   }
   package func sources() throws -> [DictionarySourceInfo] {
     var rows = [DictionarySourceInfo]()
-    try run("SELECT id,name,enabled FROM sources ORDER BY priority") {
-      rows.append(.init(id: column($0, 0), name: column($0, 1), enabled: column($0, 2) == "1"))
+    try run(
+      """
+      SELECT id,name,enabled,origin,checked,updated,error,previousDigest
+      FROM sources LEFT JOIN source_updates USING(id) ORDER BY priority
+      """
+    ) { stmt in
+      func date(_ index: Int32) -> Date? {
+        sqlite3_column_type(stmt, index) == SQLITE_NULL
+          ? nil : Date(timeIntervalSince1970: sqlite3_column_double(stmt, index))
+      }
+      let location = column(stmt, 3)
+      rows.append(
+        .init(
+          id: column(stmt, 0), name: column(stmt, 1), enabled: column(stmt, 2) == "1",
+          origin: location.isEmpty ? nil : URL(string: location), checked: date(4),
+          updated: date(5),
+          error: sqlite3_column_text(stmt, 6).map { String(cString: $0) },
+          canRollback: sqlite3_column_type(stmt, 7) != SQLITE_NULL))
     }
     return rows
   }
@@ -99,70 +125,80 @@ extension Store {
   }
   package func removeSource(_ id: String) throws {
     try transaction {
-      try run("DELETE FROM entries WHERE id=?", [id])
+      try run("DELETE FROM entries WHERE id IN (?,?)", [id, id + ":previous"])
+      try run("DELETE FROM source_updates WHERE id=?", [id])
       try run("DELETE FROM sources WHERE id=?", [id])
     }
   }
   @discardableResult package func loadDictionary(_ url: URL, additional: Bool = false) throws -> Int
   {
+    if additional { return try addSource(url) }
     let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
-    guard
-      let text = String(data: bytes, encoding: .utf8) ?? String(data: bytes, encoding: .japaneseEUC)
-    else { throw Failure.corrupt }
-    return try importSKK(text, sourceName: additional ? url.lastPathComponent : nil, preserve: true)
+    return try importSKK(decodeDictionary(bytes), preserve: true)
   }
   @discardableResult public func importSKK(
     _ source: String, sourceName: String? = nil, preserve: Bool = false, automatic: Bool = false
   ) throws -> Int {
-    let id = UUID().uuidString
     var count = 0
     try transaction {
-      if let sourceName {
-        try run(
-          "INSERT INTO sources SELECT ?,?,COALESCE(MAX(priority),-1)+1,1 FROM sources",
-          [id, sourceName])
+      let id = try sourceName.map { try insertSource($0) }
+      count = try insertSKK(source, id: id, preserve: preserve, automatic: automatic)
+    }
+    return count
+  }
+  func insertSource(_ name: String) throws -> String {
+    let id = UUID().uuidString
+    try run(
+      "INSERT INTO sources SELECT ?,?,COALESCE(MAX(priority),-1)+1,1 FROM sources", [id, name])
+    return id
+  }
+  func insertSKK(_ source: String, id: String?, preserve: Bool = false, automatic: Bool = false)
+    throws -> Int
+  {
+    var count = 0
+    var valid = false
+    for line in source.split(whereSeparator: \.isNewline) where !line.hasPrefix(";") {
+      guard let split = line.range(of: " /"), split.lowerBound != line.startIndex else {
+        continue
       }
-      var valid = false
-      for line in source.split(whereSeparator: \.isNewline) where !line.hasPrefix(";") {
-        guard let split = line.range(of: " /"), split.lowerBound != line.startIndex else {
+      let head = String(line[..<split.lowerBound])
+      var suffix = ""
+      for item in line[split.upperBound...].split(separator: "/") {
+        if item.first == "[" {
+          suffix = String(item.dropFirst())
           continue
         }
-        let head = String(line[..<split.lowerBound])
-        var suffix = ""
-        for item in line[split.upperBound...].split(separator: "/") {
-          if item.first == "[" {
-            suffix = String(item.dropFirst())
-            continue
-          }
-          if item == "]", !suffix.isEmpty {
-            suffix = ""
-            continue
-          }
-          // Preserve the exact inflected form of a constrained SKK block.
-          let key = suffix.isEmpty || !SKK.okuri(head) ? head : String(head.dropLast()) + suffix
-          let fields = item.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
-          guard let stem = SKK.decode(String(fields[0])), !stem.isEmpty else { continue }
-          let word = stem + suffix
-          let note = fields.count > 1 ? SKK.decode(String(fields[1])) ?? "" : ""
-          valid = true
-          let pair = [key, word]
-          if sourceName != nil {
-            try run("INSERT OR IGNORE INTO entries VALUES(?,?,?,?)", [id] + pair + [note])
-          } else {
-            if automatic, try deleted(key, word) { continue }
-            if preserve || automatic, try contains(key, word) { continue }
-            try run("INSERT OR IGNORE INTO personal VALUES(?,?)", pair)
-            if note.isEmpty {
-              try run("DELETE FROM personal_notes WHERE reading=? AND word=?", pair)
-            } else {
-              try run("INSERT OR REPLACE INTO personal_notes VALUES(?,?,?)", pair + [note])
-            }
-            try changed(pair)
-          }
-          count += 1
+        if item == "]", !suffix.isEmpty {
+          suffix = ""
+          continue
         }
+        // Preserve the exact inflected form of a constrained SKK block.
+        let key = suffix.isEmpty || !SKK.okuri(head) ? head : String(head.dropLast()) + suffix
+        let fields = item.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let stem = SKK.decode(String(fields[0])), !stem.isEmpty else { continue }
+        let word = stem + suffix
+        let note = fields.count > 1 ? SKK.decode(String(fields[1])) ?? "" : ""
+        valid = true
+        let pair = [key, word]
+        if let id {
+          try run("INSERT OR IGNORE INTO entries VALUES(?,?,?,?)", [id] + pair + [note])
+        } else {
+          if automatic, try deleted(key, word) { continue }
+          if preserve || automatic, try contains(key, word) { continue }
+          try run("INSERT OR IGNORE INTO personal VALUES(?,?)", pair)
+          if note.isEmpty {
+            try run("DELETE FROM personal_notes WHERE reading=? AND word=?", pair)
+          } else {
+            try run("INSERT OR REPLACE INTO personal_notes VALUES(?,?,?)", pair + [note])
+          }
+          try changed(pair)
+        }
+        count += 1
       }
-      if !valid { throw Failure.corrupt }
+    }
+    if !valid {
+      if id != nil { throw SourceError.format }
+      throw Failure.corrupt
     }
     return count
   }

@@ -131,3 +131,46 @@ import Testing
   #expect(try db.personalEntries(search: "", offset: 0, limit: 100) == [second])
   #expect(throws: PersonalEditError.invalid) { try db.savePersonal(.init(), replacing: nil) }
 }
+
+@Test func additionalSnapshotsKeepPriorityAndSurviveBadData() throws {
+  let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let db = try Store(url: dir.appendingPathComponent("history"))
+  let url = dir.appendingPathComponent("追加 辞書.skk")
+  #expect(throws: (any Error).self) { try db.addSource(URL(string: "http://invalid.invalid/")!) }
+  #expect(throws: (any Error).self) {
+    try db.addSource(URL(string: "https://someone:secret@invalid.invalid/")!)
+  }
+  try "あ /亜;注釈/".write(to: url, atomically: true, encoding: .japaneseEUC)
+  try db.loadDictionary(url, additional: true)
+  try db.importSKK("あ /阿/", sourceName: "second")
+  let first = try #require(try db.sources().first)
+  #expect(first.origin == url && first.updated != nil && !first.canRollback)
+  #expect(try !db.refreshSource(first.id))
+  #expect(try db.sources().first?.updated == first.updated)
+  var list = try db.sources()
+  list[0].enabled = false
+  try db.reorder(list)
+  try "あ /唖/".write(to: url, atomically: true, encoding: .utf8)
+  #expect(try !db.refreshSource(first.id, automatic: true))
+  #expect(try db.matches(["あ"], app: "")["あ"] == ["阿"])
+  #expect(try db.refreshSource(first.id))
+  #expect(try db.sources().first?.enabled == false)
+  list[0].enabled = true
+  try db.reorder(list)
+  #expect(try db.matches(["あ"], app: "")["あ"] == ["唖", "阿"])
+  try "not a dictionary".write(to: url, atomically: true, encoding: .utf8)
+  #expect(throws: (any Error).self) { try db.refreshSource(first.id) }
+  #expect(try db.sources().first?.error != nil)
+  #expect(try db.matches(["あ"], app: "")["あ"] == ["唖", "阿"])
+  try db.rollbackSource(first.id)
+  #expect(try db.matches(["あ"], app: "")["あ"] == ["亜", "阿"])
+  #expect(try db.annotation("あ", word: "亜") == "注釈")
+  #expect(try db.sources().first?.error == nil)
+  try db.rollbackSource(first.id)
+  #expect(try db.reverse("唖") == ["あ"])
+  try db.removeSource(first.id)
+  #expect(try db.strings("SELECT id FROM source_updates").isEmpty)
+  #expect(try db.strings("SELECT word FROM entries") == ["阿"])
+}
