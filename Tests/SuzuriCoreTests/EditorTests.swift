@@ -377,3 +377,19 @@ func referenceAZIKReadings() throws {
   _ = e.act(.space)
   #expect(e.candidates.first == "問題なさそう？")
 }
+
+@Test func retainedKanaJoinAdjacentReadingsWithoutReapplyingKeyRules() throws {
+  let rules = try Rules("rk,りん\nri,り\nwi,あふ\nふ,か\nり,さ")
+  var e = Editor(rules: rules)
+  e.dictionary = ["ふり": ["不利"]]
+  e.feed(":wirk")
+  _ = e.act(.backspace)
+  #expect(e.marked == "あふり")
+  _ = e.act(.home)
+  _ = e.act(.delete)
+  #expect(e.marked == "ふり")
+  let job = try #require(e.request)
+  #expect(job.reading == "ふり" && !job.pieces.contains(where: \.fixed))
+  _ = e.act(.space)
+  #expect(e.candidates.contains("不利"))
+}

@@ -77,7 +77,8 @@ public struct Rules: Sendable {
   func pendingStart(_ keys: [Stroke], pieces: [Piece]) -> Int {
     for part in pieces where keys.count - part.range.lowerBound < longest {
       let suffix = keys[part.range.lowerBound...]
-      if !suffix.contains(where: { $0.literal }), prefixes.contains(String(suffix.map(\.char))) {
+      if !suffix.contains(where: { $0.kind != .key }), prefixes.contains(String(suffix.map(\.char)))
+      {
         return part.range.lowerBound
       }
     }
@@ -90,7 +91,7 @@ public struct Rules: Sendable {
     var suffix = ""
     for i in stride(from: end - 1, through: max(0, end - longest + 1), by: -1) {
       let key = keys[i]
-      guard !key.literal, key.char.isASCII, key.char.isLetter else { break }
+      guard key.kind == .key, key.char.isASCII, key.char.isLetter else { break }
       suffix.insert(key.char, at: suffix.startIndex)
       if prefixes.contains(suffix) { result = i..<end }
     }
@@ -100,7 +101,7 @@ public struct Rules: Sendable {
     var best: Definition?
     var s = ""
     for k in keys.prefix(longest) {
-      if k.literal { break }
+      if k.kind != .key { break }
       s += String(k.char)
       if let index = indices[s] { best = definitions[index] }
       if !prefixes.contains(s) { break }
@@ -112,7 +113,7 @@ public struct Rules: Sendable {
     guard cursor > 0, longest > 1 else { return false }
     var suffix = String(ch)
     for start in stride(from: cursor - 1, through: max(0, cursor - longest + 1), by: -1) {
-      if keys[start].literal { break }
+      if keys[start].kind != .key { break }
       suffix = String(keys[start].char) + suffix
       guard indices[suffix] != nil else { continue }
       if locked.contains(where: { $0.range.overlaps(start..<cursor) }) { continue }
@@ -136,9 +137,10 @@ public struct Rules: Sendable {
       if let rule = match(rest) {
         (value, n) = (rule.reading, rule.consumed)
       } else {
-        (value, n) = (stroke.literal ? raw : symbols[raw] ?? raw, 1)
+        (value, n) = (stroke.kind == .key ? symbols[raw] ?? raw : raw, 1)
       }
-      pieces.append(Piece(range: i..<i + n, reading: value, text: value, fixed: stroke.literal))
+      pieces.append(
+        Piece(range: i..<i + n, reading: value, text: value, fixed: stroke.kind == .literal))
       i += n
     }
     return pieces
@@ -146,8 +148,10 @@ public struct Rules: Sendable {
 }
 
 struct Stroke: Sendable, Equatable {
+  // Retained kana bypass key rules but remain eligible for conversion.
+  enum Kind { case key, retainedKana, literal }
   let char: Character
-  let literal: Bool
+  var kind: Kind = .key
   var abbreviation = false
   var timing: TypingTime?
   var correction: TypingDeletion.Target?

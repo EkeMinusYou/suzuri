@@ -426,7 +426,7 @@ public struct Editor: Sendable {
       strokes.replaceSubrange(
         range,
         with: replacement.map {
-          Stroke(char: $0.char, literal: true, abbreviation: true)
+          Stroke(char: $0.char, kind: .literal, abbreviation: true)
         })
     } else {
       strokes.replaceSubrange(range, with: replacement)
@@ -569,7 +569,7 @@ public struct Editor: Sendable {
         lookup(.init(key: $0, app: app, session: session, operation: .alternatives)) ?? []
       }.filter { seen.insert($0).inserted }
     }
-    edit(0..<0, reading.map { Stroke(char: $0, literal: false) })
+    edit(0..<0, reading.map { Stroke(char: $0) })
     segments = parsed().merged(selected)
     menu = Menu(target: 0..<strokes.count, options: options(segments, whole: true), whole: true)
     menu?.originalSelection = selected
@@ -608,7 +608,7 @@ public struct Editor: Sendable {
       let events = selecting ? commit() : []
       converting = true
       let prefix = active && cursor == strokes.count && strokes.first?.char != ">"
-      edit(cursor..<cursor, [Stroke(char: ch, literal: false)])
+      edit(cursor..<cursor, [Stroke(char: ch)])
       if prefix { return events + act(.space) }
       return events
     }
@@ -653,7 +653,7 @@ public struct Editor: Sendable {
       }
       if let tail, "。！？".contains(tail), !")!?.".contains(ch) { effects = commit() }
     }
-    var stroke = Stroke(char: ch, literal: abbrev, timing: abbrev ? nil : timing)
+    var stroke = Stroke(char: ch, kind: abbrev ? .literal : .key, timing: abbrev ? nil : timing)
     if let deletion, let timing, !abbrev, deletion.layout == rules.layoutID,
       deletion.time.distance(to: timing) != nil
     {
@@ -692,7 +692,7 @@ public struct Editor: Sendable {
       return (result + [parsed()]).filter { seen.insert($0.surface).inserted }
     }
     let kana = rules.parse(strokes, range)
-    if strokes[range].contains(where: { $0.literal }) {
+    if strokes[range].contains(where: { $0.kind == .literal }) {
       result.append(kana)
       result.append(
         kana.map { p in
@@ -707,7 +707,9 @@ public struct Editor: Sendable {
       result.append(
         kana.merged(
           kana.reading.applyingTransform(.hiraganaToKatakana, reverse: false) ?? kana.reading))
-      result.append(kana.merged(String(strokes[range].map(\.char))))
+      if !strokes[range].contains(where: { $0.kind == .retainedKana }) {
+        result.append(kana.merged(String(strokes[range].map(\.char))))
+      }
     }
     var seen = Set<String>()
     return result.filter { seen.insert($0.surface).inserted }
@@ -783,7 +785,7 @@ public struct Editor: Sendable {
         guard !keys.isEmpty else { return abbrev ? [] : [.pass] }
         index = action == .complete ? 0 : keys.count - 1
       }
-      edit(range, keys[index].map { Stroke(char: $0, literal: abbrev) })
+      edit(range, keys[index].map { Stroke(char: $0, kind: abbrev ? .literal : .key) })
       completion = (keys, index)
       return []
     }
@@ -912,7 +914,7 @@ public struct Editor: Sendable {
               exceptions: []))
         ]
       }
-      edit(cursor..<cursor, [Stroke(char: " ", literal: true)])
+      edit(cursor..<cursor, [Stroke(char: " ", kind: .literal)])
       return []
     }
     if action == .undo && !selecting && !abbrev, let (event, keys, old) = previous {
@@ -1029,7 +1031,10 @@ public struct Editor: Sendable {
             (layout.positions[$0.range.upperBound] ?? 0) > target
           }), let end = layout.positions[part.range.upperBound]
         else { return [] }
-        var remaining = part.text.map { Stroke(char: $0, literal: true) }
+        var remaining = part.text.map { ch in
+          let kana = !part.fixed && (("ぁ"..."ゖ").contains(ch) || ch == "ー")
+          return Stroke(char: ch, kind: kana ? .retainedKana : .literal)
+        }
         let index = remaining.count - (end - target)
         guard remaining.indices.contains(index) else { return [] }
         if part.text == part.reading && !part.fixed {
@@ -1183,7 +1188,7 @@ extension Editor {
     guard let range = abbreviationRange else { return [] }
     menu = nil
     if let replacement {
-      edit(range, replacement.map { Stroke(char: $0, literal: true) })
+      edit(range, replacement.map { Stroke(char: $0, kind: .literal) })
     }
     if converting {
       beforeAbbrev = nil

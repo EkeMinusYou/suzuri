@@ -370,3 +370,22 @@ func repeatedSpellingDoesNotHideIndependentReadings() async throws {
     #expect(e.candidates.filter { $0 == "超電磁砲" }.count == 1)
   }
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SUZURI_TERMS"] != nil))
+func editedKanaUseWholeReadingForDictionaryAndModel() async throws {
+  let env = ProcessInfo.processInfo.environment
+  let terms = URL(fileURLWithPath: try #require(env["SUZURI_TERMS"]))
+  let rules = try Rules("fu,ふ\nrk,りん\nri,り")
+  let settings = Settings(rules: rules)
+  for weights in [nil, env["SUZURI_MODEL"].map { URL(fileURLWithPath: $0) }] {
+    let pipeline = Pipeline(weights: weights, terms: terms)
+    var e = Editor(rules: rules)
+    e.feed(":furk")
+    _ = e.act(.backspace)
+    _ = e.act(.space)
+    let job = try #require(e.request)
+    e.receive(await pipeline.predict(job, settings: settings), for: job, openingMenu: true)
+    #expect(e.candidates.prefix(9).contains("不利"))
+    #expect(!e.candidates.contains("fu り"))
+  }
+}
