@@ -13,6 +13,7 @@ package final class PredictionWork {
   private var inference: Task<Void, Never>?
   private var previewTask: Task<Void, Never>?
   private var requested = false
+  private var cancelled = false
   private var deadline: Task<Void, Never>?
   private var worker: Task<Void, Never>?
   private var started: TimeInterval?
@@ -44,13 +45,11 @@ package final class PredictionWork {
   }
 
   package func matches(_ next: Request) -> Bool {
-    request.session == next.session && request.okuri == next.okuri && request.raw == next.raw
-      && request.pieces == next.pieces
-      && request.context == next.context && request.app == next.app
+    !cancelled && request.sharesPrediction(with: next)
   }
 
   private func start() {
-    guard worker == nil else { return }
+    guard !cancelled, worker == nil else { return }
     finished.enter()
     worker = Task.detached(priority: .userInitiated) {
       [weak self, compute, result, finished, inference] in
@@ -68,7 +67,7 @@ package final class PredictionWork {
   }
 
   private func publish(_ response: Response) {
-    guard requested, let callback = deliver else { return }
+    guard !cancelled, requested, let callback = deliver else { return }
     deadline?.cancel()
     if !response.provisional { deliver = nil }
     var response = response
@@ -92,7 +91,7 @@ package final class PredictionWork {
   }
 
   package func requestMenu(timeout: Duration = .milliseconds(50)) {
-    guard !requested else { return }
+    guard !cancelled, !requested else { return }
     requested = true
     started = ProcessInfo.processInfo.systemUptime
     start()
@@ -109,6 +108,7 @@ package final class PredictionWork {
 
   // Clients without a verifiable marked range cannot accept asynchronous edits.
   package func synchronousMenu() -> Response {
+    guard !cancelled else { return Response([]) }
     requested = true
     let start = ProcessInfo.processInfo.systemUptime
     self.deliver = nil
@@ -121,6 +121,7 @@ package final class PredictionWork {
   }
 
   package func cancel() {
+    cancelled = true
     deliver = nil
     deadline?.cancel()
     previewTask?.cancel()

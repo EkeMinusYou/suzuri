@@ -672,3 +672,27 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   #expect(response.choices.first?.surface == "京")
   #expect(!response.provisional && !response.previewOnly)
 }
+
+@MainActor @Test func onlyNavigationCanReusePendingInference() throws {
+  var h = try Harness()
+  h.type(":kyp")
+  let original = try #require(h.editor.request)
+  let work = PredictionWork(original) { Response([original.pieces]) }
+  defer { work.cancel() }
+  _ = h.editor.act(.space)
+  let menu = try #require(h.editor.request)
+  #expect(work.matches(menu))
+  h.editor.deferMenu()
+  _ = h.editor.act(.cancel)
+  let dismissed = try #require(h.editor.request)
+  #expect(!work.matches(dismissed))
+  let another = PredictionWork(dismissed) { Response([dismissed.pieces]) }
+  defer { another.cancel() }
+  _ = h.editor.type("は")
+  _ = h.editor.act(.backspace)
+  let sameText = try #require(h.editor.request)
+  #expect(sameText.raw == dismissed.raw && !another.matches(sameText))
+  let last = PredictionWork(sameText) { Response([sameText.pieces]) }
+  last.cancel()
+  #expect(!last.matches(sameText))
+}

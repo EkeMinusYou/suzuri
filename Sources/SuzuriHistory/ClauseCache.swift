@@ -1,4 +1,5 @@
 import Foundation
+import SuzuriCore
 
 /// Bounded to a single composition. Backspacing can revisit an earlier reading;
 /// history and dictionary lookup still run before every ranking.
@@ -8,9 +9,23 @@ struct ClauseCache {
     let context: String
   }
 
+  // Boundary alternatives depend on the original segmentation. Greedy
+  // generation is independent of it and can still reuse the smaller key.
+  enum Scope: Equatable {
+    case clause
+    case whole([Piece])
+    case okuri(Okuri)
+  }
+  private struct Ranking {
+    let key: Key
+    let scope: Scope
+    let words: [String]
+    let scores: [String: Float]
+  }
+
   private var session: UUID?
   private var outputs = [(Key, String)]()
-  private var rankings = [(Key, [String], [String: Float])]()
+  private var rankings = [Ranking]()
   private(set) var hits = 0
 
   mutating func begin(_ id: UUID) {
@@ -20,19 +35,23 @@ struct ClauseCache {
   }
 
   mutating func rank(
-    _ words: [String], reading: String, context: String, compute: () -> [String: Float]
+    _ words: [String], reading: String, context: String, scope: Scope,
+    compute: () -> [String: Float]
   ) -> [String: Float] {
     let key = Key(reading: reading, context: context)
-    if let i = rankings.firstIndex(where: { $0.0 == key && $0.1 == words }) {
+    guard !Task.isCancelled else { return [:] }
+    if let i = rankings.firstIndex(where: {
+      $0.key == key && $0.scope == scope && $0.words == words
+    }) {
       hits += 1
       let entry = rankings.remove(at: i)
       rankings.append(entry)
-      return entry.2
+      return entry.scores
     }
     let scores = compute()
     if !scores.isEmpty && !Task.isCancelled {
       if rankings.count == 4 { rankings.removeFirst() }
-      rankings.append((key, words, scores))
+      rankings.append(Ranking(key: key, scope: scope, words: words, scores: scores))
     }
     return scores
   }

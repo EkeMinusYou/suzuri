@@ -20,6 +20,41 @@ public struct Request: Sendable {
   public let rules: Rules
   public let session: UUID
   public let generation: Int
+  fileprivate let revision: Int
+
+  // Space changes the delivery generation but can reuse in-flight inference.
+  // An edit or dismissal ends that reuse, even if the same text returns.
+  package func sharesPrediction(with next: Request) -> Bool {
+    session == next.session && revision == next.revision && app == next.app
+      && rules.layoutID == next.rules.layoutID && rules.symbols == next.rules.symbols
+      && context == next.context && okuri == next.okuri && raw == next.raw && pieces == next.pieces
+  }
+
+  func accepts(_ output: [Piece]) -> Bool {
+    var index = 0
+    for part in output {
+      guard index < pieces.count, pieces[index].range.lowerBound == part.range.lowerBound,
+        !part.range.isEmpty, !part.text.isEmpty
+      else { return false }
+      if pieces[index].fixed {
+        guard part == pieces[index] else { return false }
+        index += 1
+        continue
+      }
+      guard !part.fixed else { return false }
+      var reading = ""
+      repeat {
+        guard index < pieces.count, !pieces[index].fixed else { return false }
+        reading += pieces[index].reading
+        index += 1
+      } while pieces[index - 1].range.upperBound < part.range.upperBound
+      guard pieces[index - 1].range.upperBound == part.range.upperBound,
+        reading == part.reading
+      else { return false }
+    }
+    return index == pieces.count
+  }
+
   public let pieces: [Piece]
   public let raw: [Character]
   public let context: String
@@ -70,6 +105,7 @@ public enum Effect: Sendable {
 public struct Editor: Sendable {
   private(set) var session = UUID()
   private var generation = 0
+  private var revision = 0
   public var rules: Rules
   public var conversionKey: Character = ":"
   public private(set) var converting = false
@@ -277,35 +313,28 @@ public struct Editor: Sendable {
     let okuri = splitOkuri(pieces)
     if input.okuriStart != nil && okuri == nil { return nil }
     return Request(
-      okuri: okuri, rules: rules, session: session, generation: generation,
+      okuri: okuri, rules: rules, session: session, generation: generation, revision: revision,
       pieces: pieces,
       raw: strokes.map(\.char),
       context: context, app: app)
   }
   public func isCurrent(_ job: Request) -> Bool {
-    converting && job.session == session && job.generation == generation
-      && menu?.needsPrediction != false
-      && active && !abbrev
-      && !direct && script == nil
+    guard job.generation == generation, job.session == session, let current = request else {
+      return false
+    }
+    return job.sharesPrediction(with: current)
   }
   public mutating func receive(_ result: Response, for job: Request, openingMenu: Bool = false) {
     guard isCurrent(job) else { return }
+    if result.previewOnly && (candidateSession != nil || (!choices.isEmpty && !previewChoices)) {
+      return
+    }
+    let valid = result.choices.filter(job.accepts)
+    if !result.choices.isEmpty && valid.isEmpty && candidateSession == nil { return }
     if timing != nil && (openingMenu || menu == nil) {
       activity.prediction(result)
     }
     completionHint = result.hint
-    let protected = job.pieces.filter(\.fixed)
-    let valid = result.choices.filter { parts in
-      var start = 0
-      var fixed = protected.makeIterator()
-      var next = fixed.next()
-      for p in parts {
-        guard p.range.lowerBound == start, !p.range.isEmpty, !p.text.isEmpty else { return false }
-        if p == next { next = fixed.next() }
-        start = p.range.upperBound
-      }
-      return start == strokes.count && next == nil
-    }
     if var pending = candidateSession {
       let steps = pending.queuedSteps
       if steps != nil || openingMenu {
@@ -379,6 +408,7 @@ public struct Editor: Sendable {
     generation += 1
   }
   private mutating func changedInput() {
+    revision += 1
     completionHint = nil
     completion = nil
     candidateSession = nil
@@ -637,9 +667,7 @@ public struct Editor: Sendable {
     cursor = menu.target.upperBound
     changedBoundary = changedBoundary || menu.adjustedBoundary
     manual = manual || !selected.isEmpty
-    candidateSession = nil
-    choices = []
-    invalidate()
+    changedInput()
   }
   private func options(_ parts: [Piece], whole: Bool) -> [[Piece]] {
     var result = [parts]
@@ -860,10 +888,8 @@ public struct Editor: Sendable {
         }
         input.okuriStart = nil
         display.parts = parsed()
-        choices = []
+        changedInput()
         readingOnly = true
-        candidateSession = nil
-        invalidate()
         return []
       }
       guard active || abbrev else { return [.pass] }

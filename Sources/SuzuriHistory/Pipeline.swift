@@ -135,7 +135,10 @@ public actor Pipeline {
           return [:]
         }
         scored += 1
-        let ranking = clauses.rank(words, reading: kana, context: context) {
+        let scope =
+          job.okuri.map(ClauseCache.Scope.okuri)
+          ?? (kana == job.reading ? .whole(job.pieces) : .clause)
+        let ranking = clauses.rank(words, reading: kana, context: context, scope: scope) {
           let plan = (try? decoder.searchBudget(reading: kana, context: context)) ?? .init(gap: 1)
           let generated = (try? decoder.beam(reading: kana, context: context, plan: plan)) ?? [:]
           // The surrounding text may suppress other valid spellings entirely.

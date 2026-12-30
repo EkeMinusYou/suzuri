@@ -96,16 +96,17 @@ private func phrase(_ prior: String, _ word: String, app: String = "test") throw
   let id = UUID()
   cache.begin(id)
   _ = cache.resolve("はし", context: "") { "橋" }
-  _ = cache.rank(["橋", "箸"], reading: "はし", context: "") { ["橋": -1] }
+  _ = cache.rank(["橋", "箸"], reading: "はし", context: "", scope: .clause) { ["橋": -1] }
   cache.begin(id)
   _ = cache.resolve("はしを", context: "") { "橋を" }
   cache.begin(id)
   #expect(cache.resolve("はし", context: "") { nil } == "橋")
-  #expect(cache.rank(["橋", "箸"], reading: "はし", context: "") { [:] } == ["橋": -1])
+  #expect(cache.rank(["橋", "箸"], reading: "はし", context: "", scope: .clause) { [:] } == ["橋": -1])
   #expect(cache.hits == 2)
-  #expect(cache.rank(["橋", "端"], reading: "はし", context: "") { ["端": -2] } == ["端": -2])
+  #expect(
+    cache.rank(["橋", "端"], reading: "はし", context: "", scope: .clause) { ["端": -2] } == ["端": -2])
   cache.begin(UUID())
-  #expect(cache.rank(["橋", "端"], reading: "はし", context: "") { [:] }.isEmpty)
+  #expect(cache.rank(["橋", "端"], reading: "はし", context: "", scope: .clause) { [:] }.isEmpty)
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["SUZURI_MODEL"] != nil))
@@ -188,4 +189,24 @@ func modelRanksExternalDictionaryButRespectsPersonalAndLearnedMatches() async th
   #expect(PreferenceModel([sample, sample]).corrections.isEmpty)
   let many = PreferenceModel(Array(repeating: sample, count: 128))
   #expect(many.corrections["京", default: 0] <= 1.5)
+}
+
+@Test func rankingCacheDistinguishesSegmentationAndOkuri() throws {
+  var cache = ClauseCache()
+  cache.begin(UUID())
+  let whole = [Piece(range: 0..<2, reading: "かく", text: "かく")]
+  let parts = [
+    Piece(range: 0..<1, reading: "か", text: "か"),
+    Piece(range: 1..<2, reading: "く", text: "く"),
+  ]
+  let okuri = try #require(Okuri(stem: "か", suffix: "く"))
+  for (i, scope) in [ClauseCache.Scope.whole(whole), .whole(parts), .okuri(okuri), .clause]
+    .enumerated()
+  {
+    let values = cache.rank(["書く"], reading: "かく", context: "", scope: scope) { ["書く": Float(i)] }
+    #expect(values["書く"] == Float(i))
+  }
+  #expect(cache.hits == 0)
+  let again = cache.rank(["書く"], reading: "かく", context: "", scope: .whole(parts)) { [:] }
+  #expect(again["書く"] == 1 && cache.hits == 1)
 }
