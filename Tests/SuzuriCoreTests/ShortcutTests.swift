@@ -59,3 +59,74 @@ private let source = "de,で\nsu,す\ni,い\nka,か\nkyu,きゅ\nz/,・\nz ,　\
   #expect(try loader.load(app: "").rules.layoutID == expired.rules.layoutID)
   #expect(try String(contentsOf: kana, encoding: .utf8) == source)
 }
+
+private func sampleReport(_ values: [(String, String, Int)], days: Int = 3) -> TypingReport {
+  let rules = try! Rules("a,あ")
+  var report = TypingReport()
+  report.rows = [.init(id: 0, rule: rules.definitions[0], count: days * 1000)]
+  report.days = days
+  for day in 0..<days {
+    report.daily[day] = .init(strokes: 1000, kana: 1000)
+    for (reading, keys, n) in values {
+      report.paths[reading, default: [:]][keys, default: PathStats()].add(
+        day: day, ms: 120, count: n, correction: false)
+    }
+  }
+  return report
+}
+
+@Test func advisorExistingRouteDiscountsAlreadyShortenedUses() throws {
+  let env = try ShortcutEnvironment(source: source + "ds,です")
+  let report = sampleReport([("です", "desu", 30), ("です", "ds", 10)])
+  var state = AdvisorState()
+  let list = ShortcutAdvisor(report, state: state, environment: env, settings: env.settings)
+  let tip = try #require(list.suggestions.first)
+  #expect(!tip.isNew && tip.saved == 180 && tip.already == 30 && tip.uses == 120)
+  state.dismissed[env.settings.rules.layoutID + ":です"] = Date().addingTimeInterval(60)
+  #expect(
+    ShortcutAdvisor(report, state: state, environment: env, settings: env.settings).suggestions
+      .isEmpty)
+  #expect(
+    ShortcutAdvisor(TypingReport(), state: state, environment: env, settings: env.settings)
+      .remainingKana == 1000)
+}
+
+@Test func advisorGeneratesChecksAndMeasuresShortcuts() throws {
+  let env = try ShortcutEnvironment(source: source + "ma,ま\nru,る")
+  let report = sampleReport([("です", "desu", 30), ("まる", "maru", 25)], days: 7)
+  var state = AdvisorState()
+  let one = ShortcutAdvisor(report, state: state, environment: env, settings: env.settings)
+  #expect(one.suggestions.count == 1)
+  state.policy = .ambitious
+  let group = ShortcutAdvisor(report, state: state, environment: env, settings: env.settings)
+  #expect(group.combined.count == 2)
+  try state.begin(group.combined, in: env)
+  let after = try state.resolved(env, using: state.batches)
+  for item in group.combined {
+    #expect(ShortcutEnvironment.replays(item, settings: after))
+    #expect(item.keys.count == 2)
+    let newer = sampleReport([(item.reading, item.keys, 25)], days: 2)
+    let result = TrialResult(
+      item, before: report, after: newer, started: Date().addingTimeInterval(-86400))
+    #expect(result.after.mean == 2 && result.before.mean == 4)
+    #expect(result.first.used == 25 && result.later.used == 25)
+    #expect(result.verdict == "打鍵数が減少")
+  }
+}
+
+@Test func advisorHeatmapUsesPooledObservationsAndDirectedPairs() throws {
+  var report = TypingReport()
+  report.keys = ["r": 50, "t": 100]
+  report.pairs["rt", default: KeyPair()].add(190, count: 40, across: true)
+  report.pairs["tr", default: KeyPair()].add(80, count: 50, across: false)
+  report.pairs["et", default: KeyPair()].add(70, count: 60, across: false)
+  let heat = Heatmap(report, profile: KeyboardProfile(), fingering: nil)
+  #expect(heat.keys["t"]?.median == 70)
+  #expect(heat.keys["t"]?.value(.finger) == 40)
+  #expect(heat.slow.first?.pair == "rt")
+  #expect(heat.located == 150)
+  for shape in KeyboardProfile.Shape.allCases {
+    let profile = KeyboardProfile(shape)
+    #expect(profile.valid && profile.positions.count == profile.rows.joined().count)
+  }
+}

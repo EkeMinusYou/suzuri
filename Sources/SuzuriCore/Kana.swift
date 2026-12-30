@@ -13,7 +13,7 @@ public struct Rules: Sendable {
     package let keys: String
     package let reading: String
     package let consumed: Int
-    var measurable: Bool {
+    package var measurable: Bool {
       (1...4).contains(reading.count)
         && reading.unicodeScalars.allSatisfy {
           (0x3041...0x3096).contains($0.value) || (0x30a1...0x30fa).contains($0.value)

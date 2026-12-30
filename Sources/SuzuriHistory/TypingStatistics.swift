@@ -206,6 +206,7 @@ package struct KeyPair: Sendable {
   mutating func add(_ ms: Int, count: Int, across boundary: Bool) {
     if boundary { across[ms, default: 0] += count } else { within[ms, default: 0] += count }
   }
+  var histogram: [Int: Int] { within.merging(across, uniquingKeysWith: +) }
   package func distribution(across boundary: Bool?) -> Distribution {
     let values =
       boundary.map { $0 ? across : within } ?? within.merging(across, uniquingKeysWith: +)
