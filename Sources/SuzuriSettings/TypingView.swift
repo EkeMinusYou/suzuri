@@ -3,6 +3,7 @@ import SuzuriHistory
 import SwiftUI
 
 struct TypingView: View {
+  @State private var advisor = false
   @State private var enabled = false
   @State private var report = TypingReport()
   @State private var converting: Bool?
@@ -33,6 +34,7 @@ struct TypingView: View {
           isOn: Binding(
             get: { enabled }, set: { value in load { try $0.setTypingEnabled(value) } }))
         Spacer()
+        Button("配列と提案…") { advisor = true }.buttonStyle(.borderedProminent)
         Button("更新") { load() }
         Button("統計を削除…") { confirm = true }
       }
@@ -79,6 +81,7 @@ struct TypingView: View {
       }
     }.padding(14).disabled(busy)
       .onAppear { load() }
+      .sheet(isPresented: $advisor, onDismiss: { load() }) { AdvisorView() }
       .onChange(of: converting) { _ in load() }
       .alert("すべての配列の打鍵統計を削除しますか？", isPresented: $confirm) {
         Button("キャンセル", role: .cancel) {}
