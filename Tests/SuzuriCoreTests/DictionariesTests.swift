@@ -106,3 +106,28 @@ import Testing
     "きょう", try #require(Expressions.dates("きょう", formats: settings.dateFormats).first))
   #expect(try db.variants("きょう", app: "").isEmpty)
 }
+
+@Test func personalEditorPreservesHomophonesAndRejectsConflicts() throws {
+  let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: url) }
+  let db = try Store(url: url)
+  let first = PersonalEntry(reading: "さんこ", word: "三こ", note: "ABC%")
+  let second = PersonalEntry(reading: "さんこ", word: "三鈷")
+  try db.savePersonal(first, replacing: nil)
+  try db.savePersonal(second, replacing: nil)
+  #expect(try db.personalEntries(search: "bc%", offset: 0, limit: 1) == [first])
+  #expect(try db.personalEntries(search: "さん", offset: 1, limit: 1) == [second])
+  #expect(throws: PersonalEditError.duplicate) { try db.savePersonal(second, replacing: first) }
+  let changed = PersonalEntry(reading: "さんこう", word: "参考", note: "注釈")
+  try db.savePersonal(changed, replacing: first)
+  #expect(try db.deleted(first.reading, first.word))
+  #expect(try db.recent().contains(changed.id))
+  var edited = changed
+  edited.note = ""
+  try db.savePersonal(edited, replacing: changed)
+  #expect(try db.annotation(edited.reading, word: edited.word) == nil)
+  #expect(throws: PersonalEditError.stale) { try db.deletePersonal(changed) }
+  try db.deletePersonal(edited)
+  #expect(try db.personalEntries(search: "", offset: 0, limit: 100) == [second])
+  #expect(throws: PersonalEditError.invalid) { try db.savePersonal(.init(), replacing: nil) }
+}

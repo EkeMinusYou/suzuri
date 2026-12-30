@@ -28,6 +28,7 @@ private struct PreferencesView: View {
   @State private var status = ""
   @State private var sources = [DictionarySourceInfo]()
   @State private var busy = false
+  @State private var editingDictionary = false
   @State private var loaded = false
   @State private var selection: String?
   private var selected: Int? { sources.firstIndex { $0.id == selection } }
@@ -84,6 +85,8 @@ private struct PreferencesView: View {
         VStack(alignment: .leading, spacing: 12) {
           Text("個人辞書").font(.headline)
           HStack {
+            Button("個人辞書を編集…") { editingDictionary = true }
+              .sheet(isPresented: $editingDictionary) { PersonalDictionaryView() }
             Button("読み込む…") { choose() }
             Button("書き出す…") { export() }
           }

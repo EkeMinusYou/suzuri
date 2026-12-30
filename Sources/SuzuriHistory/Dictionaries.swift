@@ -37,16 +37,18 @@ extension Store {
       "INSERT OR REPLACE INTO changes VALUES(?,?,?,?)",
       pair + [String(Date().timeIntervalSince1970), removed ? "1" : "0"])
   }
+  func insertPersonal(_ pair: [String]) throws {
+    try run("INSERT INTO personal VALUES(?,?)", pair)
+    try run("INSERT INTO registrations VALUES(?,?)", pair)
+    try run(
+      "DELETE FROM registrations WHERE rowid NOT IN (SELECT rowid FROM registrations ORDER BY rowid DESC LIMIT 20)"
+    )
+  }
   func register(_ key: String, word: String) throws {
     try transaction {
-      try run("INSERT OR IGNORE INTO personal VALUES(?,?)", [key, word])
-      if try strings("SELECT changes()") == ["1"] {
-        try run("INSERT INTO registrations VALUES(?,?)", [key, word])
-        try run(
-          "DELETE FROM registrations WHERE rowid NOT IN (SELECT rowid FROM registrations ORDER BY rowid DESC LIMIT 20)"
-        )
-        try changed([key, word])
-      }
+      guard try !contains(key, word) else { return }
+      try insertPersonal([key, word])
+      try changed([key, word])
     }
   }
   func erase(_ pair: [String]) throws {
