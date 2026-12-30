@@ -77,14 +77,14 @@ struct CandidateSessionTests {
     #expect(e.request == nil)
   }
 
-  @Test func sameGenerationInAnotherBranchDoesNotAuthorizeDelivery() throws {
+  @Test func sameLengthBranchDoesNotAuthorizeDelivery() throws {
     var a = try editor()
     var b = a
     a.feed("ha")
     b.feed("me")
     let other = try #require(a.request)
     let current = try #require(b.request)
-    #expect(other.generation == current.generation && other.session == current.session)
+    #expect(other.session == current.session && !b.isCurrent(other))
     b.receive(Response([other.pieces.merged("葉")]), for: other)
     #expect(b.marked == "め" && b.isCurrent(current))
     b.app = "another.app"

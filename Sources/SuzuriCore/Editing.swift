@@ -42,9 +42,11 @@ struct CompositionEdit {
 extension Composition {
   // Inserting inside a completed multi-kana rule must not feed fragments
   // of its original key sequence back through the parser.
-  func insertion(_ new: [Stroke], rules: Rules) -> CompositionEdit {
+  func insertion(_ new: [Stroke], rules: Rules, displayed: [Piece]) -> CompositionEdit {
     let simple = CompositionEdit(cursor..<cursor, new)
     guard cursor > 0, cursor < strokes.count, okuriStart == nil,
+      // Validated preview boundaries already coincide with input boundaries.
+      !displayed.contains(where: { $0.range.upperBound == cursor }),
       let part = parse(rules, in: strokes.indices).first(where: {
         $0.range.lowerBound < cursor && cursor < $0.range.upperBound
       }),

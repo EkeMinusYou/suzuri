@@ -198,8 +198,8 @@ struct EditingAuditTests {
     if let input = env["SUZURI_EDIT_REPLAY"] {
       let tokens = input.split(separator: " ").map(String.init)
       try #require(tokens.count > 2)
-      let pure = try #require(Bool(tokens[0]))
-      let live = try #require(Bool(tokens[1]))
+      let pure = try #require(Bool(tokens[0]) as Bool?)
+      let live = try #require(Bool(tokens[1]) as Bool?)
       let audit = try EditingAudit(pure: pure)
       let failure = audit.check(Array(tokens.dropFirst(2)), live: live)
       #expect(failure == nil)

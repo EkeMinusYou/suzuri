@@ -12,7 +12,7 @@ swift build -j 2 --product suzuri
 
 CLI の各引数は一まとまりの入力。山括弧は [Action](../Sources/SuzuriCore/Editor.swift) の操作名。標準出力に元の打鍵も出るため、評価には架空の文だけを使う。
 
-未確定文字列の[編集仕様、回帰テスト、ランダム操作の再実行](editing.md)を参照。編集テストは `swift test -c release -j 2 --filter Editing` で実行できる。
+未確定文字列の[編集仕様、回帰テスト、ランダム操作の再実行](editing.md)を参照。編集テストは `swift test -c release -j 2 --filter Editing` で実行できる。推論を含まない[編集操作の測定](quality.md)には `Tools/quality.sh --editing` を使う。
 
 ## 実モデルと Suzuri.app
 

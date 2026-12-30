@@ -14,13 +14,22 @@ private func suffixID(_ text: String) -> String {
   return Data(SHA256.hash(data: Data(suffix.utf8)).prefix(16)).base64EncodedString()
 }
 
+// Two independent edits to copies of an editor must never share a delivery
+// token, even if they made the same number of changes.
+private final class PredictionGeneration: Sendable {}
+
 public struct Request: Sendable {
   package var contextID: String { suffixID(context) }
   package let okuri: Okuri?
   public let rules: Rules
   public let session: UUID
-  public let generation: Int
+  fileprivate let generation: PredictionGeneration
   fileprivate let revision: Int
+  public let pieces: [Piece]
+  public let raw: [Character]
+  public let context: String
+  public let app: String
+  public var reading: String { pieces.reading }
 
   // Space changes the delivery generation but can reuse in-flight inference.
   // An edit or dismissal ends that reuse, even if the same text returns.
@@ -42,6 +51,11 @@ public struct Request: Sendable {
         continue
       }
       guard !part.fixed else { return false }
+      if part.range == pieces[index].range {
+        guard part.reading == pieces[index].reading else { return false }
+        index += 1
+        continue
+      }
       var reading = ""
       repeat {
         guard index < pieces.count, !pieces[index].fixed else { return false }
@@ -54,12 +68,6 @@ public struct Request: Sendable {
     }
     return index == pieces.count
   }
-
-  public let pieces: [Piece]
-  public let raw: [Character]
-  public let context: String
-  public let app: String
-  public var reading: String { pieces.reading }
 }
 public struct Response: Sendable {
   package var hint: String?
@@ -104,7 +112,7 @@ public enum Effect: Sendable {
 
 public struct Editor: Sendable {
   private(set) var session = UUID()
-  private var generation = 0
+  private var generation = PredictionGeneration()
   private var revision = 0
   public var rules: Rules
   public var conversionKey: Character = ":"
@@ -322,10 +330,10 @@ public struct Editor: Sendable {
       context: context, app: app)
   }
   public func isCurrent(_ job: Request) -> Bool {
-    guard job.generation == generation, job.session == session, let current = request else {
-      return false
-    }
-    return job.sharesPrediction(with: current)
+    job.generation === generation && job.session == session && job.app == app
+      && job.rules.layoutID == rules.layoutID && job.rules.symbols == rules.symbols
+      && job.context == context && converting && active && !abbrev && !direct
+      && script == nil && menu?.needsPrediction != false
   }
   public mutating func receive(_ result: Response, for job: Request, openingMenu: Bool = false) {
     guard isCurrent(job) else { return }
@@ -408,7 +416,7 @@ public struct Editor: Sendable {
     return Layout(p, spacing: spacing && converting, exceptions: excluded)
   }
   private mutating func invalidate() {
-    generation += 1
+    generation = PredictionGeneration()
   }
   private mutating func changedInput() {
     revision += 1
@@ -432,7 +440,7 @@ public struct Editor: Sendable {
     if abbrev {
       apply(.init(cursor..<cursor, [Stroke(char: stroke.char, kind: .literal, abbreviation: true)]))
     } else if converting {
-      apply(input.insertion([stroke], rules: rules))
+      apply(input.insertion([stroke], rules: rules, displayed: display.parts))
     } else {
       apply(.init(cursor..<cursor, [stroke]))
     }
@@ -798,7 +806,7 @@ public struct Editor: Sendable {
       let effects = plain || selecting ? commit() : []
       let original = input
       let preview = display
-      let split = input.insertion([], rules: rules)
+      let split = input.insertion([], rules: rules, displayed: display.parts)
       if !split.range.isEmpty { apply(split) }
       beforeAbbrev = AbbreviationStart(
         input: original, display: preview,
@@ -913,20 +921,20 @@ public struct Editor: Sendable {
       if selecting {
         advanceCandidate(by: action == .previous ? -1 : 1)
       } else if action == .space {
-        let needsPrediction = (choices.isEmpty || previewChoices) && request != nil
-        if choices.isEmpty, strokes.count <= 128, let job = request {
+        let prediction = choices.isEmpty || previewChoices ? request : nil
+        if choices.isEmpty, strokes.count <= 128, let job = prediction {
           var converter = Converter()
           converter.words.merge(dictionary) { _, current in current }
           choices = converter.predict(job).choices
           dictionary = converter.words
         }
         let initial =
-          (!live || readingOnly || needsPrediction)
+          (!live || readingOnly || prediction != nil)
           ? choices.first ?? display.parts : display.parts
         candidateSession = CandidateSession(
           target: 0..<strokes.count, options: options(initial, whole: true),
-          whole: true, needsPrediction: needsPrediction)
-        if !needsPrediction && hasOnlyReading { startRegistration() }
+          whole: true, needsPrediction: prediction != nil)
+        if prediction == nil && hasOnlyReading { startRegistration() }
       } else {
         return commit() + [.pass]
       }

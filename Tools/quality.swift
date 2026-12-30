@@ -4,7 +4,52 @@ import SuzuriHistory
 import SuzuriInput
 
 @main struct Quality {
+  // Measure editing and rendering independently of model inference and IMK.
+  static func editing() throws {
+    let rules = try Rules("fu,ふ\nrk,りん\nri,り\nkyp,きょう\nha,は\na,あ\nme,め\nds,です")
+    var draft = Editor(rules: rules)
+    for key in ":kyphaameds" { _ = draft.type(key) }
+    guard let job = draft.request else { throw CocoaError(.fileReadCorruptFile) }
+    let response = Converter().predict(job)
+    var menu = draft
+    menu.receive(response, for: job)
+    var long = Editor(rules: rules)
+    for key in ":" + String(repeating: "kyphaameds", count: 16) { _ = long.type(key) }
+    _ = long.act(.home)
+    for _ in 0..<(long.raw.count / 2) { _ = long.act(.right) }
+
+    func measure(_ name: String, _ original: Editor, _ change: (inout Editor) -> Void) {
+      var times = [Double]()
+      var checksum = 0
+      for i in 0..<1050 {
+        var editor = original
+        let start = ProcessInfo.processInfo.systemUptime
+        change(&editor)
+        let presented = editor.presentation
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        checksum += presented.text.utf16.count + presented.selection.location
+        if i >= 50 { times.append(elapsed * 1_000_000) }
+      }
+      times.sort()
+      print(name, "us p50/p95", times[500], times[950], "checksum", checksum)
+    }
+
+    measure("delete", draft) { _ = $0.act(.backspace) }
+    measure("insert-middle", long) { _ = $0.type("a") }
+    measure("receive", draft) { $0.receive(response, for: job) }
+    measure("clause", menu) {
+      _ = $0.act(.space)
+      _ = $0.act(.right)
+      _ = $0.act(.shorten)
+      _ = $0.act(.extend)
+    }
+  }
+
   static func main() async throws {
+    if CommandLine.arguments.contains("--editing") {
+      try editing()
+      return
+    }
     let pipeline = Pipeline(
       weights: URL(fileURLWithPath: ".build/model.gguf"),
       terms: URL(
@@ -53,10 +98,8 @@ import SuzuriInput
           job,
           preview: {
             await pipeline.predict(job, settings: settings, preview: true)
-          }
-        ) {
-          await pipeline.predict(job, settings: settings)
-        }
+          },
+          compute: { await pipeline.predict(job, settings: settings) })
         if pause > 0 {
           work?.deliver = { response in editor.receive(response, for: job) }
           try await Task.sleep(for: .milliseconds(pause))
