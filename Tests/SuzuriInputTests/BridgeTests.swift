@@ -12,6 +12,9 @@ private final class Document: NSObject, IMKTextInput {
   var marked = missing
   var calls = [String]()
   var readable = true
+  var reportsMark = true
+  var reportedSelection: NSRange?
+  var delaySelection = false
   var reads = [NSRange]()
   private func replace(_ value: Any?, _ replacement: NSRange) -> NSRange {
     let range = replacement != missing ? replacement : marked != missing ? marked : selection
@@ -20,6 +23,7 @@ private final class Document: NSObject, IMKTextInput {
     return NSRange(location: range.location, length: text.utf16.count)
   }
   func insertText(_ value: Any?, replacementRange: NSRange) {
+    if delaySelection { reportedSelection = selection }
     let range = replace(value, replacementRange)
     marked = missing
     selection = NSRange(location: NSMaxRange(range), length: 0)
@@ -34,13 +38,14 @@ private final class Document: NSObject, IMKTextInput {
       location: range.location + selectionRange.location, length: selectionRange.length)
     calls.append("mark")
   }
-  func markedRange() -> NSRange { marked }
+  func markedRange() -> NSRange { reportsMark ? marked : missing }
   var onSelectionQuery: (() -> Void)?
   func selectedRange() -> NSRange {
     let callback = onSelectionQuery
     onSelectionQuery = nil
     callback?()
-    return selection
+    defer { if delaySelection { reportedSelection = nil } }
+    return reportedSelection ?? selection
   }
   func attributedSubstring(from range: NSRange) -> NSAttributedString? {
     reads.append(range)
@@ -74,8 +79,9 @@ private struct Harness {
   let doc = Document()
   let settings: Settings
   var editor: Editor
+  var boundary: CommitBoundary?
   init() throws {
-    let rules = try Rules("kyp,きょう\nha,は\nz/,・")
+    let rules = try Rules("kyp,きょう\nha,は\nde,で\nz/,・")
     settings = Settings(rules: rules)
     editor = Editor(rules: rules)
   }
@@ -85,12 +91,25 @@ private struct Harness {
     guard let key = InputKey(code: code, flags: flags, characters: text, unmodified: text) else {
       return false
     }
+    let owner = editor.hasMarkedText ? DraftOwner(doc) : nil
+    if owner == nil,
+      boundary?.matches(doc, editor: editor, key: key, settings: settings, secure: false) != true
+    {
+      editor.breakAdjacency()
+    }
     let prior = editor
     let events = editor.key(key.name, character: key.character, settings: settings)
     guard let delivery = InputBridge.prepare(events, editor: &editor, prior: prior, to: doc) else {
       return false
     }
-    return delivery.send(editor)
+    let handled = delivery.send(editor)
+    if !handled {
+      editor.breakAdjacency()
+      boundary = nil
+    } else if !editor.hasMarkedText && !events.isEmpty {
+      boundary = delivery.nextBoundary(after: boundary, replacing: owner)
+    }
+    return handled
   }
   mutating func type(_ text: String) { for c in text { key(String(c)) } }
 }
@@ -557,11 +576,6 @@ func abbreviationOnlyFollowsVerifiedText(prefix: String) throws {
   h.type("ha")
   h.doc.body.mutableString.setString(prefix)
   h.doc.selection = NSRange(location: prefix.utf16.count, length: 0)
-  let boundary = CommitBoundary(h.doc)
-  let slash = try #require(InputKey(code: 44, flags: [], characters: "/", unmodified: "/"))
-  let adjacent = boundary?.matches(
-    h.doc, editor: h.editor, key: slash, settings: h.settings, secure: false)
-  if adjacent != true { h.editor.breakAdjacency() }
   h.type("/GitHub")
   #expect(h.doc.body.string == prefix + (prefix == "は" ? " ▽GitHub" : "▽GitHub"))
   h.key("\r", code: 36)
@@ -569,10 +583,10 @@ func abbreviationOnlyFollowsVerifiedText(prefix: String) throws {
   #expect(h.doc.reads.count == (prefix.isEmpty ? 0 : 1))
 }
 
-@MainActor @Test func spacingRequiresSameClientAndReadableBoundary() throws {
+@MainActor @Test func spacingRejectsOtherClientsAndContradictoryRanges() throws {
   var h = try Harness()
   h.type("ha")
-  let boundary = try #require(CommitBoundary(h.doc))
+  let boundary = try #require(h.boundary)
   let kana = try #require(InputKey(code: 4, flags: [], characters: "h", unmodified: "h"))
   let slash = try #require(InputKey(code: 44, flags: [], characters: "/", unmodified: "/"))
   func adjacent(_ key: InputKey, secure: Bool = false) -> Bool {
@@ -586,18 +600,47 @@ func abbreviationOnlyFollowsVerifiedText(prefix: String) throws {
   #expect(
     !boundary.matches(other, editor: h.editor, key: slash, settings: h.settings, secure: false))
   h.doc.readable = false
+  #expect(adjacent(slash))
+  h.doc.selection = NSRange(location: 0, length: 0)
   #expect(!adjacent(slash))
   h.doc.readable = true
   h.doc.selection = missing
-  #expect(CommitBoundary(h.doc) == nil)
   #expect(!adjacent(slash))
   h.doc.selection = NSRange(location: 1, length: 0)
   h.type("/Swift")
   h.key("\r", code: 36)
-  let english = try #require(CommitBoundary(h.doc))
+  let english = try #require(h.boundary)
   #expect(english.matches(h.doc, editor: h.editor, key: kana, settings: h.settings, secure: false))
   h.doc.body.mutableString.setString("は Swif\n")
   #expect(!english.matches(h.doc, editor: h.editor, key: kana, settings: h.settings, secure: false))
+}
+
+@MainActor @Test(arguments: ["unreadable", "delayed", "zero", "missing", "standard"])
+func abbreviationSpacingAcrossHostCapabilities(_ mode: String) throws {
+  for useSlash in [true, false] {
+    var h = try Harness()
+    h.doc.readable = mode == "standard"
+    h.doc.delaySelection = mode == "delayed"
+    if mode == "zero" || mode == "missing" {
+      h.doc.reportsMark = false
+      h.doc.reportedSelection = mode == "zero" ? NSRange(location: 0, length: 0) : missing
+    }
+    h.type("ha")
+    if useSlash { h.type("/") } else { h.key(";", flags: .control) }
+    h.type("GitHub")
+    #expect(h.doc.body.string == "は ▽GitHub")
+    if useSlash { h.key("\r", code: 36) } else { h.key("", code: 100, flags: .shift) }
+    h.type("de")
+    #expect(h.doc.body.string == "は GitHub で")
+    let handled = h.key("\r", code: 36)
+    #expect(!handled)
+    h.doc.insertText("\n", replacementRange: missing)
+    h.type("/GitHub")
+    #expect(h.doc.body.string.hasSuffix("\n▽GitHub"))
+    h.key("\r", code: 36)
+    h.type("de")
+    #expect(h.doc.body.string.hasSuffix("\nGitHub で"))
+  }
 }
 
 @MainActor @Test func abbreviationGapIsPartOfTheMarkUntilCommit() throws {

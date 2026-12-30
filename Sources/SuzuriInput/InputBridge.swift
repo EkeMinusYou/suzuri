@@ -53,28 +53,38 @@ public struct InputKey {
   }
 }
 
-/// A cursor offset alone is not proof that the preceding commit is still
-/// present. Clients may report zero for every edit or reuse a field offset.
+/// Track only a successful insertion. A client can report a stale selection
+/// immediately after insertText, or omit both ranges and surrounding text.
 @MainActor
 package struct CommitBoundary {
   private let client: ObjectIdentifier
-  private let end: Int
+  private let reported: Int
+  private let expected: Int?
 
-  package init?(_ input: IMKTextInput) {
+  fileprivate init?(_ input: IMKTextInput, replacing owner: DraftOwner?, length: Int) {
     let selection = input.selectedRange()
-    guard selection.length == 0, selection.location > 0, selection.location != NSNotFound else {
-      return nil
-    }
+    guard selection.length == 0 else { return nil }
     client = ObjectIdentifier(input as AnyObject)
-    end = selection.location
+    reported = selection.location
+    if let start = owner?.markStart, start >= 0, start < NSNotFound - length {
+      expected = start + length
+    } else {
+      // Only a client that already hid a nonempty draft can use the
+      // uninterrupted-input fallback for a missing or zero caret.
+      guard owner != nil || (reported > 0 && reported != NSNotFound) else { return nil }
+      expected = nil
+    }
   }
 
   package func matches(
     _ input: IMKTextInput, editor: Editor, key: InputKey, settings: Settings, secure: Bool
   ) -> Bool {
-    guard client == ObjectIdentifier(input as AnyObject),
-      input.selectedRange() == NSRange(location: end, length: 0)
-    else { return false }
+    guard !secure, client == ObjectIdentifier(input as AnyObject) else { return false }
+    let selection = input.selectedRange()
+    let end = selection.location
+    guard selection.length == 0, end == reported || end == expected else { return false }
+    if end == 0 || end == NSNotFound { return expected == nil }
+    guard end > 0 else { return false }
 
     // Only consult the host at a possible cross-commit spacing boundary.
     // Starting conversion can lead to an embedded abbreviation at its head.
@@ -83,9 +93,14 @@ package struct CommitBoundary {
     guard editor.spacing,
       editor.afterAbbreviation || binding == .abbrev || key.character == editor.conversionKey
     else { return true }
-    guard !secure, let last = editor.context.last, last.utf16.count == 1 else { return false }
+    guard let last = editor.context.last, last.utf16.count == 1 else { return false }
     let previous = NSRange(location: end - 1, length: 1)
-    return input.attributedSubstring(from: previous)?.string == String(last)
+    if let text = input.attributedSubstring(from: previous)?.string, !text.isEmpty {
+      return text == String(last)
+    }
+    // Never override a readable mismatch. A missing substring is common in
+    // editors that provide cursor offsets but no document access.
+    return expected == nil || end == expected
   }
 }
 
@@ -144,6 +159,23 @@ public struct InputBridge {
     var target = client
     return editor.deliver(effects, to: &target)
   }
+  // Clearing a cancelled draft leaves the previous insertion in place.
+  package func nextBoundary(after previous: CommitBoundary?, replacing owner: DraftOwner?)
+    -> CommitBoundary?
+  {
+    var length = 0
+    for effect in effects {
+      switch effect {
+      case .commit(let entry): length += entry.text.utf16.count
+      case .verbatim(let text): length += text.utf16.count
+      case .clear: continue
+      default: return nil
+      }
+    }
+    guard length > 0 else { return previous }
+    return CommitBoundary(client.input, replacing: owner, length: length)
+  }
+
   // A nil result means the client could not safely replace the requested text.
   public static func prepare(
     _ effects: [Effect], editor: inout Editor, prior: Editor? = nil, to input: IMKTextInput,
@@ -196,13 +228,16 @@ public struct DraftOwner {
   public enum Status { case current, outside, ended, unavailable }
   private let client: ObjectIdentifier
   private let range: NSRange
+  fileprivate var markStart: Int? {
+    range.location != NSNotFound && range.length > 0 ? range.location : nil
+  }
   public init(_ input: IMKTextInput) {
     client = ObjectIdentifier(input as AnyObject)
     range = input.markedRange()
   }
   public func status(in input: IMKTextInput) -> Status {
     guard ObjectIdentifier(input as AnyObject) == client else { return .ended }
-    guard range.location != NSNotFound, range.length > 0 else { return .unavailable }
+    guard markStart != nil else { return .unavailable }
     guard input.markedRange() == range else { return .ended }
     let selection = input.selectedRange()
     guard selection.location != NSNotFound else { return .unavailable }

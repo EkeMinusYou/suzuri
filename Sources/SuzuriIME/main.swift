@@ -249,21 +249,15 @@ final class Controller: IMKInputController, @unchecked Sendable {
     guard revision == draft.revision else { return handled }
     let current = editor.hasMarkedText ? DraftOwner(input) : nil
     guard revision == draft.revision else { return handled }
-    owner = current
     if !handled {
       lastCommit = nil
       editor.breakAdjacency()
     } else if current == nil, !effects.isEmpty {
-      let inserted = effects.contains {
-        switch $0 {
-        case .commit, .verbatim: true
-        default: false
-        }
-      }
-      let boundary = inserted ? CommitBoundary(input) : nil
+      let boundary = delivery.nextBoundary(after: lastCommit, replacing: owner)
       guard revision == draft.revision else { return handled }
       lastCommit = boundary
     }
+    owner = current
     preview.show(editor, input, prior: prior, error: error)
     guard revision == draft.revision else { return handled }
     if handled, let request = editor.request, let owner {
