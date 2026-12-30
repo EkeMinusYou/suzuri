@@ -62,3 +62,69 @@ import Testing
   e.feed(":=#")
   #expect(e.marked == "＝＃")
 }
+
+@Test func editingInputConfigPreservesSectionsAndSymlinks() throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  let target = folder.appendingPathComponent("dotfile")
+  let url = folder.appendingPathComponent("config.toml")
+  let initial = """
+    # shared options
+    "live"  =  true   # trailing
+    dictionary = "/tmp/a#b"
+    dateFormats = "yyyy#MM"  # date
+    [app."local"]
+    live = true
+    learning = false
+    [symbols]
+    "!" = "！"
+    """
+  try initial.write(to: target, atomically: true, encoding: .utf8)
+  try FileManager.default.createSymbolicLink(at: url, withDestinationURL: target)
+  try "a,あ".write(
+    to: folder.appendingPathComponent("kana-rule.conf"), atomically: true, encoding: .utf8)
+  var loader = SettingsLoader(folder: folder)
+  #expect(loader.refresh(app: "other").live)
+  let original = try InputConfiguration(url: url)
+  var draft = original.values
+  draft.live = false
+  draft.showCompletion = false
+  draft.dateFormats = "yyyy | MM#dd"
+  try original.save(draft)
+  #expect(try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true)
+  let saved = try String(contentsOf: target, encoding: .utf8)
+  #expect(saved.contains("\"live\"  =  false   # trailing"))
+  #expect(saved.contains("dateFormats = \"yyyy | MM#dd\"  # date"))
+  #expect(saved.contains("showCompletion = false\n[app."))
+  let settings = loader.refresh(app: "other")
+  #expect(!settings.live && !settings.showCompletion && settings.learning)
+  #expect(settings.dictionary == "/tmp/a#b" && settings.dateFormats == ["yyyy", "MM#dd"])
+  let app = loader.refresh(app: "local")
+  #expect(app.live && !app.learning)
+  try initial.write(to: target, atomically: true, encoding: .utf8)
+  #expect(try InputConfiguration(url: url).values == original.values)
+  #expect(loader.refresh(app: "other").live)
+}
+
+@Test func settingsMergeIndependentChangesAndRejectStaleWrites() throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let url = folder.appendingPathComponent("config.toml")
+  let base = try InputConfiguration(url: url)
+  var first = base.values
+  first.dateFormats = ""
+  let updated = try base.save(first)
+  #expect(updated.values.dateFormats.isEmpty)
+  var second = base.values
+  second.spacing = false
+  let merged = try base.save(second)
+  #expect(!merged.values.spacing && merged.values.dateFormats.isEmpty)
+  second.dateFormats = "y"
+  #expect(throws: InputConfigError.self) { try base.save(second) }
+  second.dateFormats = "bad\""
+  #expect(throws: InputConfigError.self) { try merged.save(second) }
+  try "live = oops".write(to: url, atomically: true, encoding: .utf8)
+  #expect(throws: InputConfigError.self) { try merged.save(first) }
+  #expect(try String(contentsOf: url, encoding: .utf8) == "live = oops")
+}

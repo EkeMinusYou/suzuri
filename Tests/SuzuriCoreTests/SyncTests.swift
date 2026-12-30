@@ -1,4 +1,5 @@
 import Foundation
+import SuzuriCore
 import Testing
 
 @testable import SuzuriHistory
@@ -11,17 +12,18 @@ import Testing
   let b = root.appendingPathComponent("b")
   func sync(_ machine: URL) throws {
     try DriveSync.run(
-      optionsURL: machine, database: machine.appendingPathExtension("sqlite"), directory: cloud)
+      optionsURL: machine, database: machine.appendingPathExtension("sqlite"), directory: cloud,
+      configURL: machine.appendingPathExtension("toml"))
   }
   try sync(a)
   #expect(!FileManager.default.fileExists(atPath: cloud.path))
   var options = LocalOptions()
   options.syncDictionary = true
-  options.preferences.live = false
-  options.preferences.stamp = 100
+  let configA = a.appendingPathExtension("toml")
+  let configB = b.appendingPathExtension("toml")
   try options.save(to: a)
   options.device = UUID()
-  options.preferences = Preferences()
+  try "live = false".write(to: configA, atomically: true, encoding: .utf8)
   try options.save(to: b)
   let first = try Store(url: a.appendingPathExtension("sqlite"))
   let second = try Store(url: b.appendingPathExtension("sqlite"))
@@ -32,7 +34,7 @@ import Testing
   try sync(a)
   #expect(try first.contains("はな", "花"))
   #expect(try second.annotation("あい", word: "愛") == "注釈")
-  #expect(try LocalOptions.load(from: b).preferences.live == nil)
+  #expect(try InputConfiguration(url: configB).values.live)
   try second.unregister("あい", word: "愛")
   try sync(b)
   try sync(a)
@@ -43,5 +45,15 @@ import Testing
     try local.save(to: machine)
     try sync(machine)
   }
-  #expect(try LocalOptions.load(from: b).preferences.live == false)
+  #expect(try InputConfiguration(url: configB).values.live == false)
+  try "live = true\nshowCompletion = false\n[app.\"other\"]\nlearning = false".write(
+    to: configB, atomically: true, encoding: .utf8)
+  try FileManager.default.setAttributes(
+    [.modificationDate: Date().addingTimeInterval(1)], ofItemAtPath: configB.path)
+  try sync(b)
+  try sync(a)
+  let updated = try InputConfiguration(url: configA)
+  #expect(updated.values.live && !updated.values.showCompletion)
+  #expect(try !String(contentsOf: configA, encoding: .utf8).contains("other"))
+  #expect(try String(contentsOf: configB, encoding: .utf8).contains("other"))
 }

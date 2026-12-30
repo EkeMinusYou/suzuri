@@ -90,11 +90,15 @@ public struct Settings: Sendable {
         } else if name == "conversionKey", section.isEmpty {
           guard let str, str.count == 1, let key = str.first, !key.isWhitespace else { throw error }
           conversionKey = key
+        } else if name == "dateFormats", section.isEmpty, let str {
+          dateFormats = str.components(separatedBy: "|").map {
+            $0.trimmingCharacters(in: .whitespaces)
+          }.filter { !$0.isEmpty }
         } else if name == "dictionary", section.isEmpty, let str {
           dictionary = str
         } else {
           guard let flag = Bool(value),
-            ["live", "autoCommit", "spacing", "learning", "direct"].contains(name)
+            ["live", "autoCommit", "spacing", "learning", "direct", "showCompletion"].contains(name)
           else { throw error }
           if !section.isEmpty && section != "app.\"" + app + "\"" { continue }
           switch name {
@@ -102,6 +106,7 @@ public struct Settings: Sendable {
           case "autoCommit": autoCommit = flag
           case "spacing": spacing = flag
           case "learning": learning = flag
+          case "showCompletion": showCompletion = flag
           default: direct = flag
           }
         }

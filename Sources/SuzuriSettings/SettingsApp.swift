@@ -22,9 +22,10 @@ private struct SettingsApp: App {
 }
 
 private struct PreferencesView: View {
-  @State private var formatDraft: String?
+  @State private var input = InputPreferences()
+  @State private var config: InputConfiguration?
+  @State private var configError = ""
   @State private var options = LocalOptions()
-  @State private var original = Preferences()
   @State private var status = ""
   @State private var sources = [DictionarySourceInfo]()
   @State private var busy = false
@@ -32,55 +33,41 @@ private struct PreferencesView: View {
   @State private var loaded = false
   @State private var selection: String?
   private var selected: Int? { sources.firstIndex { $0.id == selection } }
-  private func flag(_ title: String, _ path: WritableKeyPath<Preferences, Bool?>) -> some View {
-    Picker(
-      title,
-      selection: Binding(
-        get: { options.preferences[keyPath: path] },
-        set: { options.preferences[keyPath: path] = $0 })
-    ) {
-      Text("ファイルに従う").tag(nil as Bool?)
-      Text("オン").tag(true as Bool?)
-      Text("オフ").tag(false as Bool?)
-    }.pickerStyle(.segmented)
+  private func refreshInput(discard: Bool = false) {
+    do {
+      let latest = try InputConfiguration()
+      if let config, !discard {
+        if config.values != latest.values {
+          input = try config.rebased(input, onto: latest)
+          status = "ファイルの変更を反映しました"
+        }
+      } else {
+        input = latest.values
+      }
+      config = latest
+      configError = ""
+    } catch { configError = error.localizedDescription }
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       TabView {
         Form {
-          flag("ライブ変換", \.live)
-          flag("句点後の自動確定", \.autoCommit)
-          flag("英単語の前後に空白", \.spacing)
-          flag("変換履歴の学習", \.learning)
-          flag("読み補完の表示", \.showCompletion)
-          TextField(
-            "日付の書式",
-            text: Binding(
-              get: {
-                formatDraft
-                  ?? (options.preferences.formats ?? Settings(rules: try! Rules("")).dateFormats)
-                  .joined(
-                    separator: " | ")
-              },
-              set: {
-                formatDraft = $0
-                options.preferences.formats = $0.components(separatedBy: "|").map {
-                  $0.trimmingCharacters(in: .whitespaces)
-                }.filter { !$0.isEmpty }
-              }))
+          Toggle("ライブ変換", isOn: $input.live)
+          Toggle("句点後の自動確定", isOn: $input.autoCommit)
+          Toggle("英単語の前後に空白", isOn: $input.spacing)
+          Toggle("変換履歴の学習", isOn: $input.learning)
+          Toggle("読み補完の表示", isOn: $input.showCompletion)
+          TextField("日付の書式", text: $input.dateFormats)
           Text("書式は | で区切ります。空欄で日付変換を無効にします。").font(.caption)
           HStack {
             Button("設定フォルダを開く") {
-              NSWorkspace.shared.open(
-                FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-                  ".config/suzuri"))
+              NSWorkspace.shared.open(InputConfiguration.file.deletingLastPathComponent())
             }
-            Button("指定をリセット") {
-              options.preferences = Preferences()
-              formatDraft = nil
-            }
+            Button("ファイルを再読込") { refreshInput(discard: true) }
+            Button("既定値に戻す") { input = InputPreferences() }
           }
-          Text("ここで指定した項目が優先されます。設定ファイルは変更しません。").foregroundStyle(.secondary)
+          Text("「設定を保存」で config.toml の共通設定を更新します。アプリ別の指定が優先されます。")
+            .font(.caption).foregroundStyle(.secondary)
         }.padding(20).tabItem { Label("入力", systemImage: "keyboard") }
         VStack(alignment: .leading, spacing: 12) {
           Text("個人辞書").font(.headline)
@@ -127,28 +114,35 @@ private struct PreferencesView: View {
           Text("iCloud Drive で Mac 間を同期").font(.headline)
           Toggle("個人辞書（読み、表記、注釈、削除情報）", isOn: $options.syncDictionary)
           Toggle("この画面の入力設定", isOn: $options.syncSettings)
-          Text("iCloud Drive の Suzuri フォルダに端末別の JSON を保存します。学習履歴、追加辞書、設定ファイルは同期しません。")
+          Text(
+            "iCloud Drive の Suzuri フォルダに端末別の JSON を保存します。「入力」の共通項目だけが設定の同期対象です。アプリ別設定や辞書のパス、学習履歴は同期しません。"
+          )
           Text("設定は最後に保存した内容が優先されます。オフにしても保存済みのファイルは残ります。").foregroundStyle(.secondary)
           Spacer()
         }.padding(24).tabItem { Label("iCloud", systemImage: "icloud") }
       }
       HStack {
         if busy { ProgressView().controlSize(.small) }
-        Text(status).lineLimit(2).textSelection(.enabled)
+        Text(configError.isEmpty ? status : configError).lineLimit(2).textSelection(.enabled)
         Spacer()
-        Button("設定を保存") { save() }.keyboardShortcut(.defaultAction).disabled(!loaded)
+        Button("設定を保存") { save() }.keyboardShortcut(.defaultAction).disabled(
+          !loaded || config == nil || !configError.isEmpty)
       }
     }.padding(20).frame(width: 620, height: 490).disabled(busy).onAppear {
       do {
         options = try LocalOptions.load()
-        original = options.preferences
-        formatDraft = nil
+        refreshInput()
         loaded = true
         try FileManager.default.createDirectory(
           at: Pipeline.historyDatabase.deletingLastPathComponent(),
           withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         sources = try Store(url: Pipeline.historyDatabase).sources()
       } catch { status = error.localizedDescription }
+    }.task {
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        if !busy { refreshInput() }
+      }
     }
   }
   func work(_ action: @escaping @Sendable (Store) throws -> String) {
@@ -198,14 +192,11 @@ private struct PreferencesView: View {
   }
   func save() {
     do {
-      if original != options.preferences {
-        options.preferences.stamp = Date().timeIntervalSince1970
-      } else {
-        options.preferences = try LocalOptions.load().preferences
-      }
+      guard let config else { return }
+      let saved = try config.save(input)
+      self.config = saved
+      input = saved.values
       try options.save()
-      original = options.preferences
-      formatDraft = nil
       status = "保存しました"
       if options.syncSettings || options.syncDictionary {
         busy = true
@@ -214,8 +205,7 @@ private struct PreferencesView: View {
           do {
             try await Task.detached(priority: .utility) { try DriveSync.run() }.value
             options = try LocalOptions.load()
-            original = options.preferences
-            formatDraft = nil
+            refreshInput()
             status = "iCloud Drive のファイルに反映しました"
           } catch { status = "保存しました。同期は未完了です。" + error.localizedDescription }
         }

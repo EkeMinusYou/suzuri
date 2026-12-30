@@ -133,9 +133,6 @@ final class Controller: IMKInputController, @unchecked Sendable {
       editor.dictionary[pair[0]]?.removeAll { $0 == pair[1] }
     } catch { NSSound.beep() }
   }
-  private var learningAllowed = false
-  private var preferenceTime = Date.distantPast
-  private var preferences = Preferences()
   private let draft = DraftState(Editor(rules: try! Rules("")))
   private var editor: Editor {
     get { draft.editor }
@@ -156,12 +153,6 @@ final class Controller: IMKInputController, @unchecked Sendable {
     let id = input.bundleIdentifier() ?? ""
     let initialMode = settings.direct
     settings = loader.refresh(app: id)
-    if Date().timeIntervalSince(preferenceTime) > 1 {
-      preferences = (try? LocalOptions.load().preferences) ?? Preferences()
-      preferenceTime = Date()
-    }
-    learningAllowed = settings.learning && loader.diagnostic == nil
-    if loader.diagnostic == nil { preferences.apply(to: &settings) }
     if !focused || editor.app != id || settings.direct != initialMode {
       editor = Editor(rules: settings.rules, app: id, direct: settings.direct)
       focused = true
@@ -175,7 +166,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
   private func beginStatistics(_ input: IMKTextInput, event: NSEvent? = nil) {
     let token = TypingRecorder.shared.token
     let enabled =
-      token != nil && learningAllowed && settings.learning && !editor.app.isEmpty
+      token != nil && loader.diagnostic == nil && settings.learning && !editor.app.isEmpty
       && !editor.registering && event?.isARepeat != true && !IsSecureEventInputEnabled()
       && input.bundleIdentifier() == editor.app
     editor.beginTypingEvent(at: event?.timestamp ?? 0, token: enabled ? token : nil)

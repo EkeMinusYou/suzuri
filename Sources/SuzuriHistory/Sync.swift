@@ -1,28 +1,13 @@
 import Foundation
 import SuzuriCore
 
-package struct Preferences: Codable, Sendable, Equatable {
-  package var live: Bool?
-  package var spacing: Bool?
-  package var autoCommit: Bool?
-  package var learning: Bool?
-  package var showCompletion: Bool?
-  package var formats: [String]?
-  package var stamp: Double = 0
-  package init() {}
-  package func apply(to settings: inout Settings) {
-    settings.live = live ?? settings.live
-    settings.spacing = spacing ?? settings.spacing
-    settings.autoCommit = autoCommit ?? settings.autoCommit
-    settings.learning = learning ?? settings.learning
-    settings.showCompletion = showCompletion ?? settings.showCompletion
-    settings.dateFormats = formats ?? settings.dateFormats
-  }
+private struct SyncedInput: Codable {
+  let values: InputPreferences
+  let stamp: Double
 }
 
 package struct LocalOptions: Codable, Sendable {
   package var device = UUID()
-  package var preferences = Preferences()
   package var syncSettings = false
   package var syncDictionary = false
   package init() {}
@@ -102,9 +87,9 @@ extension Store {
 package enum DriveSync {
   package static func run(
     optionsURL: URL = LocalOptions.file, database: URL = Pipeline.historyDatabase,
-    directory: URL? = nil
+    directory: URL? = nil, configURL: URL = InputConfiguration.file
   ) throws {
-    var options = try LocalOptions.load(from: optionsURL)
+    let options = try LocalOptions.load(from: optionsURL)
     guard options.syncSettings || options.syncDictionary else { return }
     let files = FileManager.default
     let drive = files.homeDirectoryForCurrentUser.appendingPathComponent(
@@ -135,7 +120,7 @@ package enum DriveSync {
       func enabled() throws -> Bool {
         let latest = try LocalOptions.load(from: optionsURL)
         return latest.device == options.device
-          && (prefix == "settings-" ? latest.syncSettings : latest.syncDictionary)
+          && (prefix == "input-" ? latest.syncSettings : latest.syncDictionary)
       }
       guard try enabled() else { return }
       let output = try resolve(records)
@@ -144,20 +129,20 @@ package enum DriveSync {
       }
     }
     if options.syncSettings {
-      try exchange("settings-", Preferences.self) { records in
-        if let latest = records.max(by: { $0.stamp < $1.stamp }),
-          latest.stamp > options.preferences.stamp
-        {
-          var fresh = try LocalOptions.load(from: optionsURL)
-          if fresh.syncSettings, fresh.preferences.stamp < latest.stamp {
-            fresh.preferences = latest
-            try fresh.save(to: optionsURL)
+      try exchange("input-", SyncedInput.self) { records in
+        let local = try InputConfiguration(url: configURL)
+        var current = SyncedInput(values: local.values, stamp: local.stamp)
+        if let latest = records.max(by: { $0.stamp < $1.stamp }), latest.stamp > local.stamp {
+          if latest.values != local.values {
+            let saved = try local.save(latest.values)
+            current = SyncedInput(values: saved.values, stamp: saved.stamp)
+          } else {
+            current = latest
           }
-          options = fresh
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        return try encoder.encode(options.preferences)
+        return try encoder.encode(current)
       }
     }
     if options.syncDictionary {
