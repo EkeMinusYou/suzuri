@@ -29,6 +29,12 @@ public struct Request: Sendable {
 public struct Response: Sendable {
   package var hint: String?
   package var previewOnly = false
+  package var provisional = false
+  package var usedModel = false
+  package var cacheHits = 0
+  package var scoredCandidates = 0
+  package var elapsedMS = 0.0
+  package var priorityMatch = false
   public var exceptions = Set<Int>()
   public var dictionary = [String: [String]]()
   public var choices: [[Piece]]
@@ -155,6 +161,7 @@ public struct Editor: Sendable {
   private var locked = [Piece]()
   private var segments = [Piece]()
   private var choices = [[Piece]]()
+  private var previewChoices = false
   private var menu: Menu?
   private var deferredMenu: Menu?
   private var pendingSteps = 0
@@ -294,13 +301,14 @@ public struct Editor: Sendable {
       if deferred || openingMenu {
         if let first = valid.first {
           choices = valid
+          previewChoices = false
           exceptions.formUnion(result.exceptions)
           if !result.dictionary.isEmpty { dictionary = result.dictionary }
           pending.options = options(first, whole: true)
         }
-        pending.needsPrediction = false
+        pending.needsPrediction = result.provisional
         menu = pending
-        if !valid.isEmpty && hasOnlyReading {
+        if !result.provisional && !valid.isEmpty && hasOnlyReading {
           startRegistration()
         } else if deferred {
           advanceCandidate(by: pendingSteps)
@@ -318,7 +326,8 @@ public struct Editor: Sendable {
     }
     exceptions.formUnion(result.exceptions)
     if !result.dictionary.isEmpty { dictionary = result.dictionary }
-    choices = result.previewOnly ? [] : valid
+    choices = valid
+    previewChoices = result.previewOnly
     guard live && !readingOnly else { return }
     if let first = valid.first { segments = first }
   }
@@ -931,7 +940,7 @@ public struct Editor: Sendable {
       if selecting {
         advanceCandidate(by: action == .previous ? -1 : 1)
       } else if action == .space {
-        let needsPrediction = choices.isEmpty && request != nil
+        let needsPrediction = (choices.isEmpty || previewChoices) && request != nil
         if choices.isEmpty, strokes.count <= 128, let job = request {
           var converter = Converter()
           converter.words.merge(dictionary) { _, current in current }

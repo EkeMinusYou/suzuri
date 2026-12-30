@@ -92,7 +92,7 @@ func spacing(_ pair: (String, String)) throws {
   #expect(try db.variants("きょう", app: "").count == 2)
   try db.record(event)
   let reopened = try Store(url: url)
-  #expect(try reopened.variants("きょう", app: "").first?.words == ["今日"])
+  #expect(try reopened.variants("きょう", app: "").map(\.words) == [["京"], ["凶"], ["今日"]])
   try reopened.undo(event.id)
   #expect(try db.variants("きょう", app: "").count == 2)
   try db.record(event)

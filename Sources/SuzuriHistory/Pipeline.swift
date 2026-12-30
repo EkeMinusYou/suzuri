@@ -51,13 +51,19 @@ public actor Pipeline {
       personal: try? store?.annotation(piece.reading, word: piece.text),
       skk: dictionaries.lexicon?.annotation(piece.reading, word: piece.text))
   }
+  /// Run on the pipeline actor before the first keystroke, never on the IMK thread.
+  package func prepareConversion() {
+    guard !loaded else { return }
+    loaded = true
+    if let weights { decoder = try? Decoder(url: weights) }
+    dictionaries.refresh(session: nil)
+  }
+
   public func predict(_ job: Request, settings: Settings, preview: Bool = false) -> Response {
     guard !Task.isCancelled else { return Response([]) }
+    let start = ProcessInfo.processInfo.systemUptime
     open()
-    if !loaded {
-      loaded = true
-      if let weights { decoder = try? Decoder(url: weights) }
-    }
+    prepareConversion()
     importDictionary(settings)
     guard !Task.isCancelled else { return Response([]) }
     dictionaries.refresh(session: job.session)
@@ -69,7 +75,9 @@ public actor Pipeline {
       converter.words[okuri.key] = dictionaries.lexicon?.find(okuri.key) ?? []
     }
     let scope = job.contextID
-    let learned = (try? store?.variants(reading, app: job.app, contextID: scope)) ?? []
+    let learned =
+      (try? store?.variants(reading, app: job.app, contextID: scope, includeSources: decoder == nil))
+      ?? []
     if let store {
       let chars = Array(reading.suffix(64))
       var queries = Set([reading])
@@ -81,8 +89,13 @@ public actor Pipeline {
           if key.count >= 2 { queries.insert(key) }
         }
       }
-      converter.preferences = (try? store.matches(queries, app: job.app, contextID: scope)) ?? [:]
-      for (key, options) in converter.preferences {
+      // Additional dictionaries supply candidates, never unconditional overrides.
+      let matches =
+        (try? store.matches(queries, app: job.app, contextID: scope) {
+          converter.preferences = $0
+        }) ?? [:]
+      if decoder == nil { converter.preferences = matches }
+      for (key, options) in matches {
         converter.words[key] = options + (converter.words[key] ?? [])
       }
     }
@@ -98,19 +111,21 @@ public actor Pipeline {
       return result
     }
     clauses.begin(job.session)
-    var scored = false
+    var scored = 0
+    var scoredCandidates = 0
+    var usedModel = false
     var result = converter.predict(
       job, learned: learned,
       supplemental: { [lexicon = dictionaries.lexicon] kana, context in
         lexicon?.proposals(kana, context: context, entries: entries) ?? []
       },
       score: { [decoder] words, kana, context in
-        guard !preview, !scored, !words.isEmpty, kana.count <= 16, let decoder, !Task.isCancelled
+        guard !preview, scored < 2, !words.isEmpty, kana.count <= 16, let decoder, !Task.isCancelled
         else {
           return [:]
         }
-        scored = true
-        return clauses.rank(words, reading: kana, context: context) {
+        scored += 1
+        let ranking = clauses.rank(words, reading: kana, context: context) {
           let generated = (try? decoder.beam(reading: kana, context: context)) ?? [:]
           // The surrounding text may suppress other valid spellings entirely.
           // Use the reading alone for recall, but compare scores in one context.
@@ -125,14 +140,23 @@ public actor Pipeline {
               [words[0]] + extra.filter { $0 != words[0] }
               + words.dropFirst().filter { !extra.contains($0) }
           }
+          // Beam hypotheses already have full contextual scores including EOS.
+          // Keep the leader as a reference and spend the remaining budget on new spellings.
+          candidates = [candidates[0]] + candidates.dropFirst().filter { generated[$0] == nil }
           let ranked = (try? decoder.scores(candidates, reading: kana, context: context)) ?? [:]
           var scores = ranked.merging(generated, uniquingKeysWith: max)
           for word in extra where scores[word] == nil { scores[word] = -.greatestFiniteMagnitude }
           return scores
         }
+        scoredCandidates += ranking.values.filter { $0 > -.greatestFiniteMagnitude }.count
+        return ranking
       },
       model: { [decoder] kana, context in
-        clauses.resolve(kana, context: context) { try? decoder?.convert(kana, context: context) }
+        let prediction = clauses.resolve(kana, context: context) {
+          try? decoder?.convert(kana, context: context)
+        }
+        if prediction != nil { usedModel = true }
+        return prediction
       })
     if job.okuri == nil, !job.pieces.contains(where: \.fixed) {
       let numeric = Expressions.numbers(reading) { exact($0, app: job.app) }
@@ -156,6 +180,11 @@ public actor Pipeline {
       }
     }
     result.previewOnly = preview
+    result.usedModel = usedModel || scoredCandidates > 0
+    result.cacheHits = clauses.hits
+    result.scoredCandidates = scoredCandidates
+    result.priorityMatch = learned.contains { $0.words.joined() == result.choices.first?.surface }
+    result.elapsedMS = (ProcessInfo.processInfo.systemUptime - start) * 1000
     return result
   }
 }

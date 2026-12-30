@@ -90,3 +90,50 @@ private func phrase(_ prior: String, _ word: String, app: String = "test") throw
   try reopened.reset()
   #expect(try db.variants("はし", app: "test").isEmpty)
 }
+
+@Test func rankingCacheRevisitsEditedReadingsAndValidatesProposalSet() {
+  var cache = ClauseCache()
+  let id = UUID()
+  cache.begin(id)
+  _ = cache.resolve("はし", context: "") { "橋" }
+  _ = cache.rank(["橋", "箸"], reading: "はし", context: "") { ["橋": -1] }
+  cache.begin(id)
+  _ = cache.resolve("はしを", context: "") { "橋を" }
+  cache.begin(id)
+  #expect(cache.resolve("はし", context: "") { nil } == "橋")
+  #expect(cache.rank(["橋", "箸"], reading: "はし", context: "") { [:] } == ["橋": -1])
+  #expect(cache.hits == 2)
+  #expect(cache.rank(["橋", "端"], reading: "はし", context: "") { ["端": -2] } == ["端": -2])
+  cache.begin(UUID())
+  #expect(cache.rank(["橋", "端"], reading: "はし", context: "") { [:] }.isEmpty)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SUZURI_MODEL"] != nil))
+func modelRanksExternalDictionaryButRespectsPersonalAndLearnedMatches() async throws {
+  let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: url) }
+  let db = try Store(url: url)
+  try db.importSKK("きょう /稀表記/", sourceName: "extra")
+  let e = try phrase("", "きょう")
+  let job = try #require(e.request)
+  let path = try #require(ProcessInfo.processInfo.environment["SUZURI_MODEL"])
+  let pipe = Pipeline(weights: URL(fileURLWithPath: path), database: url)
+  let settings = Settings(rules: e.rules)
+  let live = await pipe.predict(job, settings: settings, preview: true)
+  #expect(live.usedModel && !live.priorityMatch)
+  let result = await pipe.predict(job, settings: settings)
+  #expect(result.cacheHits > 0 && result.scoredCandidates > 0)
+  #expect(result.choices.first?.surface != "稀表記")
+  #expect(result.choices.contains { $0.surface == "稀表記" })
+  var manual = e
+  manual.receive(Response([job.pieces.merged("京")]), for: job)
+  _ = manual.act(.space)
+  guard case .commit(let entry) = manual.commit().first else { throw Failure.corrupt }
+  try db.record(entry)
+  let learned = await pipe.predict(job, settings: settings)
+  #expect(learned.choices.first?.surface == "京" && learned.priorityMatch)
+  try db.register("きょう", word: "Kyo")
+  let personal = await pipe.predict(job, settings: settings)
+  #expect(personal.choices.first?.surface == "Kyo" && personal.priorityMatch)
+  #expect(personal.choices.contains { $0.surface == "京" })
+}

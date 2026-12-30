@@ -227,6 +227,14 @@ public struct Converter: Sendable {
       for word in supplemental(reading, context) where word != original.surface {
         proposals.append(align(word, to: pending) ?? pending.merged(word))
       }
+      // Reserve room in the scoring budget for full dictionary spellings and
+      // alternate boundaries before enumerating homophones of each piece.
+      if output != nil {
+        for word in (words[reading] ?? []).prefix(3) where word != original.surface {
+          proposals.append(pending.merged(word))
+        }
+        proposals += options.prefix(2)
+      }
       for i in original.indices where original[i].text != original[i].reading {
         for word in (words[original[i].reading] ?? []).prefix(3) where word != original[i].text {
           var other = original
@@ -256,7 +264,7 @@ public struct Converter: Sendable {
       proposals.sort {
         scores[$0.surface, default: -.infinity] > scores[$1.surface, default: -.infinity]
       }
-      if let exact = preferences[reading]?.first, !exact.isEmpty {
+      if reading == job.reading, let exact = preferences[reading]?.first, !exact.isEmpty {
         best = proposals.first { $0.surface == exact } ?? pending.merged(exact)
       } else {
         best = proposals[0]

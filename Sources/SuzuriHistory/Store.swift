@@ -259,9 +259,10 @@ public final class Store {
       """, [app] + keys, row: row)
   }
 
-  func matches(_ keys: Set<String>, app: String, contextID: String = "") throws -> [String:
-    [String]]
-  {
+  func matches(
+    _ keys: Set<String>, app: String, contextID: String = "",
+    capturePreferences: (([String: [String]]) -> Void)? = nil
+  ) throws -> [String: [String]] {
     var result = [String: [String]]()
     let values = Array(keys.sorted().prefix(800))
     guard !values.isEmpty else { return result }
@@ -272,6 +273,13 @@ public final class Store {
       return key
     }
     let list = Array(repeating: "?", count: values.count).joined(separator: ",")
+    try run(
+      "SELECT reading,word FROM personal WHERE reading IN (" + list + ") ORDER BY rowid LIMIT 256",
+      values
+    ) { s in
+      guard let k = sqlite3_column_text(s, 0), let word = sqlite3_column_text(s, 1) else { return }
+      result[String(cString: k), default: []].append(String(cString: word))
+    }
     try ranked(lookup, app: app, limit: 256) { s in
       guard let k = sqlite3_column_text(s, 0), let p = sqlite3_column_text(s, 1),
         let v = try? JSONDecoder().decode(Variant.self, from: Data(String(cString: p).utf8))
@@ -280,13 +288,7 @@ public final class Store {
         result[reading, default: []].append(v.words.joined())
       }
     }
-    try run(
-      "SELECT reading,word FROM personal WHERE reading IN (" + list + ") ORDER BY rowid LIMIT 256",
-      values
-    ) { s in
-      guard let k = sqlite3_column_text(s, 0), let word = sqlite3_column_text(s, 1) else { return }
-      result[String(cString: k), default: []].append(String(cString: word))
-    }
+    capturePreferences?(result)
     try run(
       "SELECT reading,word FROM enabled WHERE reading IN (" + list
         + ") ORDER BY priority,seq LIMIT 256", values
@@ -296,8 +298,15 @@ public final class Store {
     return result
   }
 
-  public func variants(_ reading: String, app: String, contextID: String = "") throws -> [Variant] {
+  public func variants(
+    _ reading: String, app: String, contextID: String = "", includeSources: Bool = true
+  ) throws -> [Variant] {
     var result = [Variant]()
+    try run("SELECT word FROM personal WHERE reading=? ORDER BY rowid LIMIT 20", [reading]) { s in
+      if let p = sqlite3_column_text(s, 0) {
+        result.append(Variant(reading: reading, text: String(cString: p)))
+      }
+    }
     try ranked([scoreKey(reading, contextID: contextID)], app: app, limit: 12) { s in
       if let p = sqlite3_column_text(s, 1),
         let v = try? JSONDecoder().decode(Variant.self, from: Data(String(cString: p).utf8))
@@ -305,11 +314,7 @@ public final class Store {
         if try !deleted(reading, v.words.joined()) { result.append(v) }
       }
     }
-    try run("SELECT word FROM personal WHERE reading=? ORDER BY rowid LIMIT 20", [reading]) { s in
-      if let p = sqlite3_column_text(s, 0) {
-        result.append(Variant(reading: reading, text: String(cString: p)))
-      }
-    }
+    guard includeSources else { return result }
     for word in try strings(
       "SELECT word FROM enabled WHERE reading=? ORDER BY priority,seq LIMIT 64", [reading])
     {

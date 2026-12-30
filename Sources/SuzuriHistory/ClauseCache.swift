@@ -1,41 +1,54 @@
 import Foundation
 
-/// Keep only successful model outputs from the last draft. Dictionary and history
-/// ranking still run on every edit, including when the model can be skipped.
+/// Bounded to a single composition. Backspacing can revisit an earlier reading;
+/// history and dictionary lookup still run before every ranking.
 struct ClauseCache {
   private struct Key: Hashable {
     let reading: String
     let context: String
   }
 
-  private var ranking: (key: Key, words: [String], scores: [String: Float])?
+  private var session: UUID?
+  private var outputs = [(Key, String)]()
+  private var rankings = [(Key, [String], [String: Float])]()
+  private(set) var hits = 0
+
+  mutating func begin(_ id: UUID) {
+    if session != id { self = ClauseCache() }
+    session = id
+    hits = 0
+  }
 
   mutating func rank(
     _ words: [String], reading: String, context: String, compute: () -> [String: Float]
   ) -> [String: Float] {
     let key = Key(reading: reading, context: context)
-    if let ranking, ranking.key == key, ranking.words == words { return ranking.scores }
+    if let i = rankings.firstIndex(where: { $0.0 == key && $0.1 == words }) {
+      hits += 1
+      let entry = rankings.remove(at: i)
+      rankings.append(entry)
+      return entry.2
+    }
     let scores = compute()
-    if !scores.isEmpty { ranking = (key, words, scores) }
+    if !scores.isEmpty && !Task.isCancelled {
+      if rankings.count == 4 { rankings.removeFirst() }
+      rankings.append((key, words, scores))
+    }
     return scores
-  }
-
-  private var session: UUID?
-  private var previous = [Key: String]()
-  private var current = [Key: String]()
-
-  mutating func begin(_ id: UUID) {
-    if session != id { ranking = nil }
-    previous = session == id ? current : [:]
-    current = [:]
-    session = id
   }
 
   mutating func resolve(_ reading: String, context: String, compute: () -> String?) -> String? {
     guard !Task.isCancelled else { return nil }
     let key = Key(reading: reading, context: context)
-    guard let value = current[key] ?? previous[key] ?? compute(), !value.isEmpty else { return nil }
-    if current.count < 32 { current[key] = value }
+    if let i = outputs.firstIndex(where: { $0.0 == key }) {
+      hits += 1
+      let entry = outputs.remove(at: i)
+      outputs.append(entry)
+      return entry.1
+    }
+    guard let value = compute(), !value.isEmpty, !Task.isCancelled else { return nil }
+    if outputs.count == 32 { outputs.removeFirst() }
+    outputs.append((key, value))
     return value
   }
 }
