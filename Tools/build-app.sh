@@ -23,6 +23,7 @@ if [ -n "${SUZURI_MODEL:-}" ]; then
   cp docs/inference.md "$root/Contents/Resources/"
 fi
 resources="$root/Contents/Resources"
+cp Resources/Suzuri.tiff "$resources/"
 cp LICENSE THIRD_PARTY_NOTICES.md "$resources/"
 if [ -n "${SUZURI_TERMS:-}" ]; then
   cp "$SUZURI_TERMS" "$resources/terms.sqlite"

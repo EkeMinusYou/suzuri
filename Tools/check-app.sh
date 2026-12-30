@@ -16,6 +16,9 @@ check_property() {
 check_property CFBundleName Suzuri
 check_property CFBundleIdentifier "$id"
 check_property TISInputSourceID "$id"
+check_property TISIconIsTemplate true
+menu_icon=$(plutil -extract tsInputMethodIconFileKey raw "$plist")
+test -s "$app/Contents/Resources/$menu_icon"
 check_property InputMethodConnectionName "${id}_Connection"
 test -x "$binary"
 test -x "$app/Contents/MacOS/suzuri-dict"
