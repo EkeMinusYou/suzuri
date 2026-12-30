@@ -356,7 +356,7 @@ public struct Editor: Sendable {
     // still use the full fresh reading, so this never locks a candidate.
     var oldEnd = segments.endIndex
     var newEnd = fresh.endIndex
-    while live && script == nil && oldEnd > 0 && newEnd > 0 {
+    while converting && live && script == nil && oldEnd > 0 && newEnd > 0 {
       let old = segments[oldEnd - 1].range.upperBound
       let new = fresh[newEnd - 1].range.upperBound
       if old > range.lowerBound || old > new {
@@ -367,7 +367,10 @@ public struct Editor: Sendable {
         break
       }
     }
-    if live && script == nil && oldEnd > 0 && newEnd > 0 {
+    // A carry rule can change the reading without moving its end boundary.
+    if converting && live && script == nil && oldEnd > 0 && newEnd > 0,
+      segments.prefix(oldEnd).reading == fresh.prefix(newEnd).reading
+    {
       segments.replaceSubrange(oldEnd..., with: fresh[newEnd...])
     } else {
       segments = fresh
