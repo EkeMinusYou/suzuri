@@ -5,9 +5,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Tag for a validation build
+        description: Version tag
         required: true
         default: v0.1.0
+      tap_only:
+        description: Rebuild the tap from an existing latest release
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -16,6 +20,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ !inputs.tap_only }}
     runs-on: macos-26
     timeout-minutes: 30
     env:
@@ -38,3 +43,66 @@ jobs:
           path: .build/dist/*
           if-no-files-found: error
           retention-days: 7
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: suzuri-${{ github.sha }}-${{ github.run_attempt }}
+      - name: Verify and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          name="Suzuri-${TAG#v}-arm64.zip"
+          sha256sum --check "$name.sha256"
+          gh release create "$TAG" --verify-tag --draft --title "Suzuri ${TAG#v}" \
+            --notes 'Apple Silicon · macOS 26+. Ad-hoc signed, not notarized. See README for Homebrew installation and kana rules.' \
+            "$name" "$name.sha256"
+          gh release edit "$TAG" --draft=false --latest
+
+  homebrew:
+    if: ${{ !cancelled() && (needs.publish.result == 'success' || (inputs.tap_only && github.ref == 'refs/heads/main')) }}
+    needs: publish
+    runs-on: macos-26
+    timeout-minutes: 10
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      TAG: ${{ inputs.version || github.ref_name }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: EkeMinusYou/homebrew-suzuri
+          path: tap
+          ssh-key: ${{ secrets.TAP_DEPLOY_KEY }}
+      - name: Generate the Cask from the published asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Tools/update-cask.sh "$TAG" tap
+          git -C tap config user.name 'github-actions[bot]'
+          git -C tap config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C tap add Casks/suzuri.rb README.md
+          git -C tap diff --cached --quiet || git -C tap commit -m "Update Suzuri to $TAG"
+      - name: Install the release with Homebrew in an isolated directory
+        env:
+          HOMEBREW_SUZURI_TOKEN: ${{ github.token }}
+        run: |
+          brew tap EkeMinusYou/suzuri "$PWD/tap"
+          if brew help trust >/dev/null 2>&1; then brew trust --cask EkeMinusYou/suzuri/suzuri; fi
+          mkdir -p "$RUNNER_TEMP/Input Methods"
+          brew install --cask --input-methoddir="$RUNNER_TEMP/Input Methods" EkeMinusYou/suzuri/suzuri
+          Tools/check-app.sh "$RUNNER_TEMP/Input Methods/Suzuri.app"
+      - name: Publish the tested Cask
+        run: git -C tap push origin HEAD:main
