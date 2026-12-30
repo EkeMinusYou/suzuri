@@ -14,6 +14,9 @@ Tools/build-app.sh
 app=.build/Suzuri.app
 test -s "$app/Contents/Resources/model.gguf"
 test -s "$app/Contents/Resources/terms.sqlite"
+for file in LICENSE THIRD_PARTY_NOTICES.md Zstd-LICENSE COPYING SKK-JISYO.L Index.swift; do
+  test -s "$app/Contents/Resources/$file"
+done
 test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$SUZURI_VERSION"
 mkdir -p .build/dist
 name="Suzuri-$SUZURI_VERSION-arm64.zip"
