@@ -6,7 +6,7 @@ Suzuri は、SKK のように**かな漢字変換を始める位置を自分で�
 
 SKK の Sticky Shift にあたるキーは、標準設定では `:` です。読みの途中でもう一度押すと、送り仮名の始まりを指定できます。`/` で始める Abbrev（英字の見出しによる変換）や、[SKK 形式の個人辞書の読み込み・書き出し](docs/usage.md)にも対応しています。
 
-[最新版](https://github.com/EkeMinusYou/suzuri/releases/latest) · [入力と辞書の使い方](docs/usage.md) · [設定](#設定) · [開発ガイド](docs/development.md)
+[最新版](https://github.com/EkeMinusYou/suzuri/releases/latest) · [入力と辞書の使い方](docs/usage.md) · [打鍵統計と配列の提案](docs/usage.md#配列と提案) · [設定](#設定) · [開発ガイド](docs/development.md)
 
 ## インストール
 
