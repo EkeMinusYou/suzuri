@@ -1,6 +1,6 @@
 import Foundation
 import SuzuriCore
-import SuzuriHistory
+@testable import SuzuriHistory
 import Testing
 
 private func typeSamples(_ text: String, editor: inout Editor, token: String? = "test")
@@ -222,4 +222,27 @@ private func metrics(_ rules: Rules, _ samples: [TypingSample]) throws -> Typing
   try db.recordTyping(samples, layout: rules.layoutID, token: token)
   let reset = try db.typingReport(rules: rules)
   #expect(reset.sequences.isEmpty && reset.keys.isEmpty && reset.pairs.isEmpty)
+}
+
+@Test func advisorPathsCountWholeRulesWithoutOverlappingOrDoubleCountingCarry() throws {
+  let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: url) }
+  let db = try Store(url: url)
+  try db.setTypingEnabled(true)
+  let token = try #require(try db.typingToken())
+  let rules = try Rules("a,あ\nka,か\nkk,っ,ッ,ｯ,k\nkyp,きょう\nde,で\nsu,す\nds,です")
+  var e = Editor(rules: rules)
+  let samples = typeSamples("aaakkakypdesuds", editor: &e)
+  try db.recordTyping(samples, layout: rules.layoutID, token: token)
+  let report = try db.typingReport(rules: rules, includingPaths: true)
+  #expect(report.paths["ああ"]?["aa"]?.count == 1)
+  #expect(report.paths["ああ"]?["aa"]?.daily[0]?.overlap == 1)
+  #expect(report.paths["っか"]?["kka"]?.count == 1)
+  #expect(report.paths["か"] == nil)
+  #expect(report.paths["きょ"] == nil)
+  #expect(report.paths["です"]?["desu"]?.daily[0]?.histogram[240] == 1)
+  #expect(report.paths["です"]?["ds"]?.count == 1)
+  #expect(report.paths.keys.allSatisfy { $0.count <= 4 })
+  try db.resetTyping()
+  #expect(try db.typingReport(rules: rules, includingPaths: true).paths.isEmpty)
 }

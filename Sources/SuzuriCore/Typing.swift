@@ -33,7 +33,7 @@ struct TypingDeletion: Sendable {
 
 package struct TypingMetric: Sendable, Hashable {
   package enum Kind: String, Sendable {
-    case kana, key, correction, within, across, completed, replaced
+    case kana, key, correction, within, across, completed, replaced, path, pathEdit
   }
   package let kind: Kind
   package let symbols: String
@@ -41,16 +41,62 @@ package struct TypingMetric: Sendable, Hashable {
   init(_ kind: Kind, _ ids: [Int], ms: Int = 0) {
     self.kind = kind
     symbols = ids.map(String.init).joined(separator: ".")
-    bucket = ((ms + 5) / 10) * 10
+    bucket = ms < 0 ? ms : ((ms + 5) / 10) * 10
   }
 }
 
 // Only the preceding stroke and the last three kana survive a plain kana flush.
 struct TypingRun: Sendable {
+  init(layout: String = "", converting: Bool = false) {
+    self.layout = layout
+    self.converting = converting
+  }
   var layout = ""
   var converting = false
   var last: (Int, TypingTime)?
   var tail = [Int]()
+  private struct Step: Sendable {
+    let id: Int
+    let start: Double
+    let edited: Bool
+    let carriedIn: Bool
+  }
+  private var steps = [Step]()
+  private var blocked = [String: Int]()
+  private var carrying = false
+
+  // Windows end at complete rule boundaries. Negative buckets mark overlapping
+  // occurrences (-1) or paths without a measurable duration (-2).
+  private mutating func paths(
+    _ rule: Rules.Definition, rules: Rules, times: [TypingTime],
+    edited: Bool, metrics: inout [TypingMetric]
+  ) {
+    let n = rule.reading.count
+    blocked = blocked.filter { $0.value + n <= 4 }.mapValues { $0 + n }
+    steps.append(
+      Step(id: rules.index(of: rule), start: times[0].seconds, edited: edited, carriedIn: carrying))
+    if steps.count > 4 { steps.removeFirst() }
+    carrying = rule.keys.count != rule.consumed
+    guard !carrying else { return }
+    var reading = ""
+    var changed = false
+    for i in steps.indices.reversed() {
+      let step = steps[i]
+      reading = rules.definitions[step.id].reading + reading
+      if reading.count > 4 { break }
+      changed = changed || step.edited
+      guard !step.carriedIn else { continue }
+      let ids = steps[i...].map(\.id)
+      if let distance = blocked[reading], distance < reading.count {
+        metrics.append(.init(.path, ids, ms: -1))
+        continue
+      }
+      blocked[reading] = 0
+      let elapsed = times.last!.seconds - step.start
+      metrics.append(.init(.path, ids, ms: elapsed > 0 ? Int((elapsed * 1000).rounded()) : -2))
+      if changed { metrics.append(.init(.pathEdit, ids)) }
+    }
+  }
 
   mutating func measure(
     _ rule: Rules.Definition, keys: ArraySlice<Stroke>, times: [TypingTime],
@@ -74,8 +120,20 @@ struct TypingRun: Sendable {
         metrics.append(.init(i == 0 ? .across : .within, [previous, id], ms: ms))
       } else {
         tail.removeAll()
+        steps.removeAll()
+        blocked.removeAll()
+        carrying = false
       }
       last = (id, times[i])
+    }
+    if intervals.count + 1 == times.count {
+      paths(
+        rule, rules: rules, times: times,
+        edited: keys.prefix(rule.consumed).contains { $0.correction != nil }, metrics: &metrics)
+    } else {
+      steps.removeAll()
+      blocked.removeAll()
+      carrying = rule.consumed < times.count
     }
     for ch in rule.reading {
       tail.append(rules.symbolID(ch))

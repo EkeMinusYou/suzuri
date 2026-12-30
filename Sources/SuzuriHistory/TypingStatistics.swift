@@ -19,6 +19,7 @@ package struct TypingReport: Sendable {
     }
   }
   package var rows: [Row] = []
+  package var paths = [String: [String: PathStats]]()
   package var sequences = [String: Int]()
   package var keys = [Character: Int]()
   package var corrections = [Character: Int]()
@@ -107,7 +108,7 @@ extension Store {
   }
 
   package func typingReport(
-    rules: Rules, converting: Bool? = nil, now: Date = Date()
+    rules: Rules, converting: Bool? = nil, now: Date = Date(), includingPaths: Bool = false
   ) throws -> TypingReport {
     try pruneTyping(now: now)
     var rows = [Int: TypingReport.Row]()
@@ -140,7 +141,7 @@ extension Store {
     try run(
       """
       SELECT kind,symbols,bucket,SUM(n) FROM typing_metrics
-      WHERE layout=? AND day<=?\(mode) GROUP BY kind,symbols,bucket
+      WHERE layout=? AND day<=?\(mode) AND kind NOT IN ('path','pathEdit') GROUP BY kind,symbols,bucket
       """, [rules.layoutID, String(today)]
     ) { stmt in
       guard let kind = TypingMetric.Kind(rawValue: column(stmt, 0)),
@@ -162,12 +163,35 @@ extension Store {
       }
       guard let first = text.first else { return }
       switch kind {
-      case .completed, .replaced: break
+      case .completed, .replaced, .path, .pathEdit: break
       case .kana: report.sequences[text] = n
       case .key: report.keys[first] = n
       case .correction: report.corrections[first] = n
       case .within, .across:
         report.pairs[text, default: KeyPair()].add(bucket, count: n, across: kind == .across)
+      }
+    }
+    if includingPaths {
+      try run(
+        """
+        SELECT day,kind,symbols,bucket,SUM(n) FROM typing_metrics
+        WHERE layout=? AND day<=?\(mode) AND kind IN ('path','pathEdit')
+        GROUP BY day,kind,symbols,bucket
+        """, [rules.layoutID, String(today)]
+      ) { row in
+        guard let date = Int(column(row, 0)), let ms = Int(column(row, 3)),
+          let n = Int(column(row, 4))
+        else { return }
+        var reading = ""
+        var keys = ""
+        for part in column(row, 2).split(separator: ".") {
+          guard let i = Int(part), rules.definitions.indices.contains(i) else { return }
+          let rule = rules.definitions[i]
+          reading += rule.reading
+          keys += rule.keys.prefix(rule.consumed)
+        }
+        report.paths[reading, default: [:]][keys, default: PathStats()].add(
+          day: today - date, ms: ms, count: n, correction: column(row, 1) == "pathEdit")
       }
     }
     report.days = report.daily.count
@@ -228,8 +252,6 @@ package struct Fingering {
   package struct Load {
     package var fingers = Array(repeating: 0, count: Fingering.names.count)
     package var mapped: Int { fingers.reduce(0, +) }
-    package var completed = [String: Int]()
-    package var replaced = [String: Int]()
     package var pairs = 0
     package var sameFinger = 0
     package var alternate = 0
@@ -249,5 +271,26 @@ package struct Fingering {
       if (a < 5) != (b < 5) { result.alternate += n }
     }
     return result
+  }
+}
+
+package struct PathStats: Sendable {
+  struct Day: Sendable {
+    var count = 0
+    var edits = 0
+    var overlap = 0
+    var histogram = [Int: Int]()
+  }
+  var daily = [Int: Day]()
+  var count: Int { daily.values.reduce(0) { $0 + $1.count } }
+  mutating func add(day: Int, ms: Int, count: Int, correction: Bool) {
+    if correction {
+      daily[day, default: Day()].edits += count
+    } else if ms == -1 {
+      daily[day, default: Day()].overlap += count
+    } else {
+      daily[day, default: Day()].count += count
+      if ms >= 0 { daily[day, default: Day()].histogram[ms, default: 0] += count }
+    }
   }
 }
