@@ -67,57 +67,6 @@ public enum Effect: Sendable {
   case restoreSelection(String)
 }
 
-private struct Menu: Sendable {
-  var target: Range<Int>
-  var options: [[Piece]]
-  var index = 0
-  var whole: Bool
-  var before: [Piece] = []
-  var after: [Piece] = []
-  var originalSelection: String?
-  var needsPrediction = false
-  var preview: [Piece] { before + options[index] + after }
-  var priorSelections = [Piece]()
-
-  // Navigation alone is not a choice. Carry changed spellings across clause
-  // moves, dropping any that were replaced or split by a subsequent choice.
-  var selections: [Piece] {
-    let current = preview
-    var chosen = priorSelections.filter { selection in
-      let span = current.filter { selection.range.contains($0.range.lowerBound) }
-      return span.first?.range.lowerBound == selection.range.lowerBound
-        && span.last?.range.upperBound == selection.range.upperBound
-        && span.surface == selection.text
-    }
-    guard index != 0 else { return chosen }
-    // Compare spans at shared boundaries. One word may be represented by
-    // several kana pieces in another option. Editing any of them releases
-    // the choice as a unit, without pinning an unrelated prefix.
-    let original = options[0]
-    let selected = options[index]
-    var start = 0
-    var oldStart = 0
-    var oldEnd = 0
-    for i in selected.indices {
-      let edge = selected[i].range.upperBound
-      while oldEnd < original.count && original[oldEnd].range.upperBound < edge {
-        oldEnd += 1
-      }
-      guard oldEnd < original.count, original[oldEnd].range.upperBound == edge else { continue }
-      let group = selected[start...i]
-      let word = group.surface
-      if word != original[oldStart...oldEnd].surface, !group.contains(where: \.fixed) {
-        let range = selected[start].range.lowerBound..<edge
-        chosen.removeAll { $0.range.overlaps(range) }
-        chosen += group.merged(word)
-      }
-      start = i + 1
-      oldStart = oldEnd + 1
-    }
-    return chosen
-  }
-}
-
 public struct Editor: Sendable {
   private(set) var session = UUID()
   private var generation = 0
@@ -175,7 +124,7 @@ public struct Editor: Sendable {
   private var deletion: TypingDeletion?
   var timing: TypingTime?
   var activity = InputActivity()
-  var activityPending: Bool { deferredMenu != nil }
+  var activityPending: Bool { candidateSession?.queuedSteps != nil }
   var activityWhole: Bool { menu?.whole == true }
   var activityOkuri: Bool { input.okuriStart != nil }
   mutating func addActivity(_ sample: TypingSample) { samples.append(sample) }
@@ -226,16 +175,12 @@ public struct Editor: Sendable {
   }
   private var choices = [[Piece]]()
   private var previewChoices = false
-  private var menu: Menu?
-  private var deferredMenu: Menu?
-  private var pendingSteps = 0
+  private var candidateSession: CandidateSession?
+  private var menu: CandidateSession? { activityPending ? nil : candidateSession }
 
-  // Keep the visible draft intact until the ranked menu is available.
   package mutating func deferMenu() {
     guard menu?.needsPrediction == true else { return }
-    deferredMenu = menu
-    pendingSteps = 0
-    menu = nil
+    candidateSession?.queuedSteps = 0
   }
 
   private var previous: (Commit, Composition, String)?
@@ -276,7 +221,7 @@ public struct Editor: Sendable {
     guard let m = menu, (1...Self.pageSize).contains(number) else { return false }
     let i = m.index / Self.pageSize * Self.pageSize + number - 1
     guard m.options.indices.contains(i) else { return false }
-    menu?.index = i
+    candidateSession?.index = i
     return true
   }
   public var pieces: [Piece] { menu?.preview ?? display.parts }
@@ -345,7 +290,7 @@ public struct Editor: Sendable {
   }
   public mutating func receive(_ result: Response, for job: Request, openingMenu: Bool = false) {
     guard isCurrent(job) else { return }
-    if timing != nil && (deferredMenu != nil || openingMenu || menu == nil) {
+    if timing != nil && (openingMenu || menu == nil) {
       activity.prediction(result)
     }
     completionHint = result.hint
@@ -361,10 +306,10 @@ public struct Editor: Sendable {
       }
       return start == strokes.count && next == nil
     }
-    if var pending = deferredMenu ?? menu {
-      let deferred = deferredMenu != nil
-      deferredMenu = nil
-      if deferred || openingMenu {
+    if var pending = candidateSession {
+      let steps = pending.queuedSteps
+      if steps != nil || openingMenu {
+        pending.queuedSteps = nil
         if let first = valid.first {
           choices = valid
           previewChoices = false
@@ -373,21 +318,16 @@ public struct Editor: Sendable {
           pending.options = options(first, whole: true)
         }
         pending.needsPrediction = result.provisional
-        menu = pending
+        candidateSession = pending
         if !result.provisional && !valid.isEmpty && hasOnlyReading {
           startRegistration()
-        } else if deferred {
-          advanceCandidate(by: pendingSteps)
+        } else if let steps {
+          advanceCandidate(by: steps)
         }
         return
       }
-      // After the timeout, keep visible rows stable.
-      var seen = Set(pending.options.map { $0.surface })
-      for option in valid where seen.insert(option.surface).inserted {
-        pending.options.append(option)
-      }
-      pending.needsPrediction = false
-      menu = pending
+      pending.appendUnseen(valid)
+      candidateSession = pending
       return
     }
     display.exceptions.formUnion(result.exceptions)
@@ -441,8 +381,7 @@ public struct Editor: Sendable {
   private mutating func changedInput() {
     completionHint = nil
     completion = nil
-    deferredMenu = nil
-    pendingSteps = 0
+    candidateSession = nil
     readingOnly = false
     choices = []
     previewChoices = false
@@ -491,8 +430,7 @@ public struct Editor: Sendable {
     display = CompositionDisplay()
     readingOnly = false
     choices = []
-    menu = nil
-    deferredMenu = nil
+    candidateSession = nil
     beforeAbbrev = nil
     completionHint = nil
     completion = nil
@@ -529,7 +467,7 @@ public struct Editor: Sendable {
   public mutating func commit() -> [Effect] {
     if confirmingRemoval {
       removal = nil
-      menu = nil
+      candidateSession = nil
       display.parts = parsed()
     }
     if let first = registrations.first {
@@ -563,7 +501,7 @@ public struct Editor: Sendable {
     if let menu, menu.whole, menu.index != 0 {
       event.rejected = menu.options.first?.surface
     }
-    event.adjustedBoundary = changedBoundary
+    event.adjustedBoundary = changedBoundary || menu?.adjustedBoundary == true
     if timing != nil { input.discardTiming() }
     var saved = input
     saved.finishOkuri()
@@ -592,10 +530,10 @@ public struct Editor: Sendable {
     }
     apply(.reading(reading, replacing: 0..<0))
     display.parts = parsed().merged(selected)
-    menu = Menu(
+    candidateSession = CandidateSession(
       target: 0..<strokes.count, options: options(display.parts, whole: true), whole: true)
-    menu?.originalSelection = selected
-    menu?.needsPrediction = false
+    candidateSession?.originalSelection = selected
+    candidateSession?.needsPrediction = false
   }
   public mutating func blur() -> [Effect] {
     let events = commit()
@@ -624,7 +562,7 @@ public struct Editor: Sendable {
     return insert(ch)
   }
   mutating func insert(_ ch: Character) -> [Effect] {
-    deferredMenu = nil
+    if activityPending { candidateSession = nil }
     if direct { return [.pass] }
     if ch == ">", !abbrev, !completesRule(ch), input.okuriStart == nil, converting || selecting {
       let events = selecting ? commit() : []
@@ -697,8 +635,9 @@ public struct Editor: Sendable {
     let selected = menu.selections
     input.select(selected, reason: .candidate)
     cursor = menu.target.upperBound
+    changedBoundary = changedBoundary || menu.adjustedBoundary
     manual = manual || !selected.isEmpty
-    self.menu = nil
+    candidateSession = nil
     choices = []
     invalidate()
   }
@@ -706,7 +645,7 @@ public struct Editor: Sendable {
     var result = [parts]
     if whole { result += choices }
     let range = parts.first!.range.lowerBound..<parts.last!.range.upperBound
-    if whole && input.okuriStart != nil {
+    if whole && (input.okuriStart != nil || input.hasSelections) {
       var seen = Set<String>()
       return (result + [parsed()]).filter { seen.insert($0.surface).inserted }
     }
@@ -732,42 +671,6 @@ public struct Editor: Sendable {
     }
     var seen = Set<String>()
     return result.filter { seen.insert($0.surface).inserted }
-  }
-  private mutating func moveMenu(_ action: Action) {
-    guard let m = menu else { return }
-    let all = m.preview
-    let bounds = input.parse(rules, in: strokes.indices).map { $0.range.upperBound }
-    var range = m.target
-    if action == .left || action == .right {
-      let index = all.firstIndex { $0.range.lowerBound == range.lowerBound } ?? 0
-      let next =
-        m.whole
-        ? (action == .right ? 0 : all.count - 1)
-        : (action == .right
-          ? (all.firstIndex { $0.range.lowerBound >= range.upperBound } ?? 0)
-          : (index + all.count - 1) % all.count)
-      range = all[next].range
-    } else {
-      let edge =
-        action == .shorten
-        ? bounds.last { $0 < range.upperBound && $0 > range.lowerBound }
-        : bounds.first { $0 > range.upperBound }
-      guard let edge else { return }
-      range = range.lowerBound..<edge
-    }
-    func slice(_ r: Range<Int>) -> [Piece] {
-      all.flatMap { p -> [Piece] in
-        let section = p.range.clamped(to: r)
-        if section.isEmpty { return [] }
-        return section == p.range ? [p] : input.parse(rules, in: section)
-      }
-    }
-    if action == .shorten || action == .extend { changedBoundary = true }
-    menu = Menu(
-      target: range, options: options(slice(range), whole: false),
-      whole: false, before: slice(0..<range.lowerBound),
-      after: slice(range.upperBound..<strokes.count), originalSelection: m.originalSelection,
-      priorSelections: m.selections)
   }
   public mutating func act(_ action: Action, lookup: AbbreviationLookup? = nil) -> [Effect] {
     if registering {
@@ -812,21 +715,20 @@ public struct Editor: Sendable {
       return []
     }
     if abbrev, let result = abbreviationAction(action, lookup: lookup) { return result }
-    if let pending = deferredMenu {
+    if let steps = candidateSession?.queuedSteps {
       switch action {
       case .space, .next, .previous:
-        pendingSteps += action == .previous ? -1 : 1
+        candidateSession?.queuedSteps = steps + (action == .previous ? -1 : 1)
         return []
-      case .cancel: menu = pending
-      default: break
+      case .cancel: candidateSession?.queuedSteps = nil
+      default: candidateSession = nil
       }
-      deferredMenu = nil
     }
     if action == .kana && converting && active && !abbrev {
       // Convert the original reading even when the live preview is already
       // katakana. Preserve literal runs and do not accept a selected homophone.
       let source = input.okuriStart == nil ? input.parse(rules, in: strokes.indices) : parsed()
-      menu = nil
+      candidateSession = nil
       display.parts = source.map { part in
         guard !part.fixed else { return part }
         var kana = part
@@ -960,7 +862,7 @@ public struct Editor: Sendable {
         display.parts = parsed()
         choices = []
         readingOnly = true
-        menu = nil
+        candidateSession = nil
         invalidate()
         return []
       }
@@ -984,7 +886,7 @@ public struct Editor: Sendable {
         let initial =
           (!live || readingOnly || needsPrediction)
           ? choices.first ?? display.parts : display.parts
-        menu = Menu(
+        candidateSession = CandidateSession(
           target: 0..<strokes.count, options: options(initial, whole: true),
           whole: true, needsPrediction: needsPrediction)
         if !needsPrediction && hasOnlyReading { startRegistration() }
@@ -995,7 +897,14 @@ public struct Editor: Sendable {
     }
     if selecting && [.left, .right, .shorten, .extend].contains(action) {
       input.finishOkuri()
-      moveMenu(action)
+      if let moved = menu?.moving(
+        action, input: input, rules: rules,
+        build: {
+          options($0, whole: false)
+        })
+      {
+        candidateSession = moved
+      }
       return []
     }
     let wasSelecting = selecting
@@ -1080,13 +989,9 @@ extension Editor {
   }
 
   private mutating func advanceCandidate(by steps: Int) {
-    guard let current = menu else { return }
-    let count = current.options.count
-    let index = current.index + steps
-    if index >= count && canRegister {
+    let allowed = canRegister
+    if candidateSession?.advance(by: steps, canRegister: allowed) == false {
       startRegistration()
-    } else {
-      menu?.index = (index % count + count) % count
     }
   }
 
@@ -1111,7 +1016,7 @@ extension Editor {
     if selecting {
       switch action {
       case .cancel, .backspace:
-        menu = nil
+        candidateSession = nil
         return []
       case .enter:
         return finishAbbreviation(menu?.options[selected].surface)
@@ -1149,7 +1054,7 @@ extension Editor {
         return []
       }
       let options = values.map { [Piece(range: range, reading: request.key, text: $0)] }
-      menu = Menu(
+      candidateSession = CandidateSession(
         target: range, options: options, whole: true,
         before: display.parts.filter { $0.range.upperBound <= range.lowerBound },
         after: display.parts.filter { $0.range.lowerBound >= range.upperBound })
@@ -1160,7 +1065,7 @@ extension Editor {
 
   private mutating func finishAbbreviation(_ replacement: String?) -> [Effect] {
     guard let range = abbreviationRange else { return [] }
-    menu = nil
+    candidateSession = nil
     if let replacement {
       apply(.abbreviation(replacement, replacing: range))
     }
@@ -1179,8 +1084,7 @@ extension Editor {
     var outer = self
     outer.beginTypingEvent(at: 0, token: nil)
     outer.registrations = []
-    outer.deferredMenu = nil
-    outer.menu = nil
+    outer.candidateSession = nil
     outer.choices = []
     clear()
     breakAdjacency()
