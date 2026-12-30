@@ -1,0 +1,42 @@
+# 開発とリリース
+
+## インストールしないテスト
+
+Swift 6.1 以降と pkg-config、libzstd の開発ファイルが必要。Homebrew では pkgconf と zstd に相当する。通常テストは合成打鍵と一時 DB を使う。モデル、通信、個人辞書、入力ソースの登録、実キー送信は不要。
+
+```sh
+nice -n 10 swift test -j 2
+swift build -j 2 --product suzuri
+.build/debug/suzuri examples/kana-rule.conf ':kyou' '<space>' '<enter>'
+```
+
+CLI の各引数は一まとまりの入力。山括弧は [Action](../Sources/SuzuriCore/Editor.swift) の操作名。標準出力に元の打鍵も出るため、評価には架空の文だけを使う。
+
+## 実モデルと Suzuri.app
+
+以下はリポジトリのルートから実行する。最初のスクリプトだけがネットワークを使う。Swift 製の `suzuri-dict`で辞書を索引化する。重みと辞書は .build 以下に置き、Git に追加しない。
+
+```sh
+Tools/prepare-assets.sh
+unset SUZURI_RULES
+export SUZURI_MODEL="$PWD/.build/model.gguf"
+export SUZURI_TERMS="$PWD/.build/terms.sqlite"
+export VECLIB_MAXIMUM_THREADS=1
+nice -n 10 swift test -c release -j 2
+nice -n 10 .build/release/suzuri examples/kana-rule.conf ':/GitHub' '<enter>' 'de/push' '<enter>' suru '<space>'
+Tools/build-app.sh
+Tools/check-app.sh
+```
+
+`SUZURI_RULES` を使うテストと evaluate は [評価用 AZIK](spec.md#カスタム-azik-とキー割り当て) が前提。手元に同じ規則がない場合は `unset SUZURI_RULES` の状態で swift test とビルドを実行し、evaluate は省略する。公開用のローマ字設定は通常テストで別に検証する。
+
+資材を用意して SUZURI_RULES を設定した後は `Tools/verify-release.sh` で Release テスト、実モデル評価、アプリ作成と検査を一括実行できる。通常入力の 2 件が一致しない場合、変換の第一候補が仕様例 13 件、追加例 18 件を下回る場合、候補内に正解がない場合、長文の最終表示が変わった場合はアプリ作成前に停止する。処理時間は記録のみ。インストールや入力ソースの操作は行わない。
+
+ビルド結果は `.build/Suzuri.app`。アプリには個人設定を含めない。モデル未指定時は辞書と読みだけで動作する。ビルド時に libzstd とライセンスを同梱し、アドホック署名とオフライン検査が成功してからビルド結果を置き換える。配布版の対応環境は Apple Silicon、macOS 26 以降。
+
+- 重みは Miwa-Keita の [zenz-v3.5-xsmall-gguf](https://huggingface.co/Miwa-Keita/zenz-v3.5-xsmall-gguf)（CC BY-SA 4.0、無変更）。参照用 llama.cpp は組み込まない。
+- [SKK-JISYO.L](https://github.com/skk-dev/dict/blob/0a164e6b990c5eb5b59eb7d8789f08865dc2f644/SKK-JISYO.L)（SKK Development Team ほか、GPL-2.0-or-later）の読みと表記を検索用 SQLite に変換する。元ファイル、ライセンスと索引生成用の Swift ソースを Suzuri.app に同梱する。送り仮名の対応は限定的。
+
+## 配布
+
+[Release](../.github/workflows/release.yml) は `v0.1.0` 形式のタグの push で起動する。検証済み ZIP と SHA-256 を GitHub Releases に配置し、実際のアセットを Homebrew でテストしてから Tap を更新する。Tap への書き込みには専用の Deploy Key を Actions Secret `TAP_DEPLOY_KEY` として使用する。手動実行は既定で検証のみ。`tap_only` を選ぶと main から最新リリースの Cask 更新だけを再実行できる。
