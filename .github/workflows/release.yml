@@ -105,3 +105,23 @@ jobs:
           Tools/check-app.sh "$RUNNER_TEMP/Input Methods/Suzuri.app"
       - name: Publish the tested Cask
         run: git -C tap push origin HEAD:main
+
+  public-install:
+    needs: homebrew
+    if: ${{ !cancelled() && needs.homebrew.result == 'success' }}
+    runs-on: macos-26
+    timeout-minutes: 10
+    permissions: {}
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      TAG: ${{ inputs.version || github.ref_name }}
+    steps:
+      - name: Verify the public installation command on a fresh runner
+        run: |
+          unset HOMEBREW_GITHUB_API_TOKEN GH_TOKEN GITHUB_TOKEN
+          export GIT_TERMINAL_PROMPT=0
+          brew install --cask EkeMinusYou/suzuri/suzuri
+          app="$HOME/Library/Input Methods/Suzuri.app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${TAG#v}"
+          codesign --verify --deep --strict "$app"
+          VECLIB_MAXIMUM_THREADS=1 "$app/Contents/MacOS/SuzuriIME" --self-check

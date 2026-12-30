@@ -1,9 +1,8 @@
 # Suzuri Homebrew tap
 
-Apple Silicon、macOS 26 以降。初回登録にはこの Tap の SSH 読み取り権限が必要です。
+Apple Silicon、macOS 26 以降。次のコマンドでインストールできます。
 
 ```sh
-brew tap EkeMinusYou/suzuri git@github.com:EkeMinusYou/homebrew-suzuri.git
 brew install --cask EkeMinusYou/suzuri/suzuri
 ```
 

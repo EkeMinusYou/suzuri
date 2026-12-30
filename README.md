@@ -6,10 +6,9 @@ macOS 向けのローカル日本語 IME。現在は Apple Silicon 用の開発�
 
 ## Homebrew でインストール
 
-Apple Silicon、macOS 26 以降。[専用 Tap](https://github.com/EkeMinusYou/homebrew-suzuri) の初回登録には SSH の読み取り権限が必要。アプリは公開リリースから取得する。
+Apple Silicon、macOS 26 以降。[専用 Tap](https://github.com/EkeMinusYou/homebrew-suzuri) から次のコマンドでインストールできる。
 
 ```sh
-brew tap EkeMinusYou/suzuri git@github.com:EkeMinusYou/homebrew-suzuri.git
 brew install --cask EkeMinusYou/suzuri/suzuri
 ```
 
