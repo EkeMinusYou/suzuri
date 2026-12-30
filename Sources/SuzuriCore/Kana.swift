@@ -67,6 +67,11 @@ public struct Rules: Sendable {
     }
     layoutID = Data(hash.finalize()).base64EncodedString()
   }
+  mutating func scopeStatistics(profile: String, batch: UUID?) {
+    guard !profile.isEmpty || batch != nil else { return }
+    let value = layoutID + ":" + (batch?.uuidString ?? "") + ":" + profile
+    layoutID = Data(SHA256.hash(data: Data(value.utf8))).base64EncodedString()
+  }
   func index(of rule: Definition) -> Int { indices[rule.keys]! }
   // A shorter complete rule (ch) must wait while a longer one (cho) is possible.
   func pendingStart(_ keys: [Stroke], pieces: [Piece]) -> Int {

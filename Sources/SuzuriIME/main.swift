@@ -105,6 +105,14 @@ final class Controller: IMKInputController, @unchecked Sendable {
   private func inputMenu() -> NSMenu {
     let menu = NSMenu()
     menu.addItem(withTitle: "Suzuri 設定…", action: #selector(openPreferences), keyEquivalent: "")
+    if let state = try? AdvisorState.load(), let trial = state.trial {
+      let label = trial.expires > Date() ? "短縮入力を試用中" : "短縮入力の試用終了"
+      menu.addItem(
+        withTitle: label + "（" + trial.additions.map(\.keys).joined(separator: "・") + "）",
+        action: nil, keyEquivalent: ""
+      ).isEnabled = false
+      menu.addItem(withTitle: "試用前に戻す", action: #selector(stopTrial), keyEquivalent: "")
+    }
     recentWords = (try? Store(url: Pipeline.historyDatabase).recent()) ?? []
     if !recentWords.isEmpty {
       menu.addItem(.separator())
@@ -117,6 +125,14 @@ final class Controller: IMKInputController, @unchecked Sendable {
       }
     }
     return menu
+  }
+  @objc private func stopTrial() {
+    do {
+      var state = try AdvisorState.load()
+      guard state.trial != nil else { return }
+      state.undo()
+      try state.save()
+    } catch { NSSound.beep() }
   }
   @objc private func openPreferences() {
     NSWorkspace.shared.open(
@@ -147,7 +163,7 @@ final class Controller: IMKInputController, @unchecked Sendable {
   private lazy var preview = Preview()
   private var loader = SettingsLoader(
     folder: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-      ".config/suzuri"))
+      ".config/suzuri"), advisor: AdvisorState.file)
   private var error: String? { loader.diagnostic }
   private func refresh(_ input: IMKTextInput) {
     let id = input.bundleIdentifier() ?? ""

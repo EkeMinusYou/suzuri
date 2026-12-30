@@ -4,12 +4,15 @@ import Foundation
 /// A snapshot spans all three files. A parse error must never mix old rules with new bindings.
 public struct SettingsLoader {
   private let folder: URL
+  private let advisor: URL?
+  private var deadline: Date?
   private var valid: Snapshot?
   private var lastRead: [Stamp]?
   private var resolved: (app: String, settings: Settings)?
   public private(set) var diagnostic: String?
 
-  public init(folder: URL) {
+  public init(folder: URL, advisor: URL? = nil) {
+    self.advisor = advisor
     self.folder = folder
   }
 
@@ -44,7 +47,7 @@ public struct SettingsLoader {
     }
   }
 
-  mutating func load(app: String) throws -> Settings {
+  package mutating func load(app: String, now: Date = Date()) throws -> Settings {
     func stamp(_ name: String) throws -> Stamp? {
       try Stamp.read(folder.appendingPathComponent(name))
     }
@@ -53,19 +56,36 @@ public struct SettingsLoader {
     }
     let config = try stamp("config.toml")
     let bindings = try stamp("keybindings.toml")
-    let stamps = [kana, config, bindings].compactMap { $0 }
-    if lastRead == stamps, let resolved, resolved.app == app { return resolved.settings }
+    let overlay = try advisor.flatMap { try Stamp.read($0) }
+    let stamps = [kana, config, bindings, overlay].compactMap { $0 }
+    if lastRead == stamps, deadline == nil || now < deadline!, let resolved, resolved.app == app {
+      return resolved.settings
+    }
     func read(_ stamp: Stamp?) throws -> String {
       guard let stamp else { return "" }
       do { return try String(contentsOf: stamp.file, encoding: .utf8) } catch {
         throw ConfigurationError(stamp.file.lastPathComponent, 1, "Cannot read UTF-8")
       }
     }
-    let candidate = try Snapshot(
-      rules: Rules(read(kana)), config: read(config), bindings: read(bindings))
+    let source = try read(kana)
+    let options = try read(config)
+    let keys = try read(bindings)
+    let base = try Snapshot(rules: Rules(source), config: options, bindings: keys)
+    var candidate = base
+    deadline = nil
+    if let overlay {
+      let env = try ShortcutEnvironment(source: source, config: options, bindings: keys)
+      if let state = try? AdvisorState.load(from: overlay.file) {
+        let active = state.active(env, now: now)
+        if let trial = state.trial, trial.expires > now { deadline = trial.expires }
+        if let checked = try? state.resolved(env, using: active) {
+          candidate = Snapshot(rules: checked.rules, config: options, bindings: keys)
+        }
+      }
+    }
     let settings = try candidate.resolve(app)
     lastRead = stamps
-    valid = candidate
+    valid = base
     resolved = (app, settings)
     return settings
   }
@@ -76,6 +96,7 @@ public struct SettingsLoader {
       diagnostic = nil
       return settings
     } catch {
+      lastRead = nil
       diagnostic = String(describing: error)
       if let valid, let settings = try? valid.resolve(app) { return settings }
       // Do not enable learning when the user's privacy settings could not be read.

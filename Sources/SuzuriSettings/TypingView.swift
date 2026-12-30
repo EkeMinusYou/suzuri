@@ -36,7 +36,7 @@ struct TypingView: View {
         Button("更新") { load() }
         Button("統計を削除…") { confirm = true }
       }
-      Text("学習が有効なアプリのみ。最大4文字のかな列、キーの組み合わせ・間隔、打ち直しの集計をこの Mac に28日間保存します。").font(.caption)
+      Text("学習が有効なアプリのみ。最大4文字のかな列と入力経路、キー間隔、打ち直しの集計をこの Mac に28日間保存します。").font(.caption)
         .foregroundStyle(.secondary)
       if !error.isEmpty { Text(error).foregroundStyle(.red).font(.caption) }
       Divider()
@@ -126,9 +126,9 @@ struct TypingView: View {
           let db = try Store(url: Pipeline.historyDatabase)
           try change(db)
           let active = try db.typingToken() != nil
-          let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-            ".config/suzuri/kana-rule.conf")
-          let rules = try? Rules(String(contentsOf: url, encoding: .utf8))
+          var loader = SettingsLoader(
+            folder: ShortcutEnvironment.folder, advisor: AdvisorState.file)
+          let rules = try? loader.load(app: "").rules
           return (active, try rules.map { try db.typingReport(rules: $0, converting: filter) })
         }.value
         enabled = result.0
