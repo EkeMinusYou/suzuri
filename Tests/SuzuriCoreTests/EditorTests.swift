@@ -363,3 +363,14 @@ func referenceAZIKReadings() throws {
   _ = e.act(.backspace)
   #expect(e.marked.isEmpty)
 }
+
+@Test func kanaEndingSurvivesHomophoneCrowding() throws {
+  var e = try editor()
+  e.dictionary = [
+    "もんだい": ["問題", "門台", "問第", "門代", "門題"],
+    "なさ": ["無さ", "情"], "さそう": ["誘う", "佐宗", "笹生"], "そう": ["層", "総", "相"],
+  ]
+  e.feed("もんだいなさそう?")
+  _ = e.act(.space)
+  #expect(e.candidates.first == "問題なさそう？")
+}

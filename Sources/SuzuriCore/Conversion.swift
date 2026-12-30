@@ -54,6 +54,7 @@ public struct Converter: Sendable {
     let switchCost = 8
     var paths = Array(repeating: [([Piece], Int)](), count: parts.count + 1)
     paths[0] = [([], 0)]
+    var prefixOnly: (path: [Piece], score: Int)?
     for i in parts.indices {
       let best = paths[i].sorted { $0.1 > $1.1 }.prefix(6)
       paths[i] = []
@@ -73,18 +74,32 @@ public struct Converter: Sendable {
           // gap unless a preserved suffix already marks the boundary.
           let boundary: Int
           if let last = path.last, converted == true {
-            boundary = last.text.last == last.reading.last ? 0 : 2 * switchCost
+            boundary = last.text.last == last.reading.last ? switchCost / 2 : 2 * switchCost
           } else {
-            boundary = path.isEmpty ? 0 : switchCost
+            // After a stem and a kana gap, require stronger evidence for another
+            // substitution than for the first word following a kana prefix.
+            boundary =
+              path.isEmpty
+              ? 0 : path.contains { $0.text != $0.reading } ? 2 * switchCost : switchCost
           }
           for (rank, value) in options.prefix(5).enumerated() where value != key {
             // An unchanged ending is not evidence for the dictionary stem.
             let suffix = zip(key.reversed(), value.reversed()).prefix(while: ==).count
             let gain = (key.count - suffix) * 6 - 5 - rank - boundary
-            paths[j + 1].append((path + src.merged(value), score + gain))
+            let candidate = path + src.merged(value)
+            paths[j + 1].append((candidate, score + gain))
+            // Keep a stem with an untouched kana ending outside the bounded beam.
+            if i == 0, j + 1 < parts.count, gain > (prefixOnly?.score ?? Int.min) {
+              prefixOnly = (candidate, gain)
+            }
           }
         }
       }
+    }
+    if let prefixOnly, let end = prefixOnly.path.last?.range.upperBound,
+      let split = parts.firstIndex(where: { $0.range.lowerBound == end })
+    {
+      paths[parts.count].append((prefixOnly.path + parts[split...], prefixOnly.score - switchCost))
     }
     // Give different boundaries a chance before filling the beam with homophones.
     var boundaries = Set<[Range<Int>]>()

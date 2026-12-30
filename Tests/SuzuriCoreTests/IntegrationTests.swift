@@ -323,11 +323,12 @@ func kanaTailsSurviveDictionaryFallbackAndEarlySpace() async throws {
   let env = ProcessInfo.processInfo.environment
   let terms = URL(fileURLWithPath: try #require(env["SUZURI_TERMS"]))
   let rules = try Rules(
-    "ji,じ\n;,っ\nsp,そう\nsi,し\nna,な\nku,く\nte,て\nml,もん\ndq,だい\nga,が\na,あ\nru,る\nkr,から")
+    "ji,じ\n;,っ\nsp,そう\nsi,し\nna,な\nku,く\nte,て\nml,もん\ndq,だい\nga,が\na,あ\nru,る\nkr,から\nsa,さ")
   let config = Settings(rules: rules)
   for weights in [nil, env["SUZURI_MODEL"].map { URL(fileURLWithPath: $0) }] {
     let pipeline = Pipeline(weights: weights, terms: terms)
     for (keys, expected) in [
+      ("mldqnasasp?", "問題なさそう？"), ("もんだいなさそう？", "問題なさそう？"),
       ("ji;spsinakute", "実装しなくて"), ("mldqgaarukr", "問題があるから"),
       ("じっそうしなくて", "実装しなくて"), ("もんだいがあるから、", "問題があるから、"),
     ] {
