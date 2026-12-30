@@ -10,7 +10,7 @@ Apple Silicon、macOS 26 以降。非公開の [専用 Tap](https://github.com/E
 
 ```sh
 brew tap EkeMinusYou/suzuri git@github.com:EkeMinusYou/homebrew-suzuri.git
-HOMEBREW_SUZURI_TOKEN="$(gh auth token)" brew install --cask EkeMinusYou/suzuri/suzuri
+HOMEBREW_GITHUB_API_TOKEN="$(gh auth token)" brew install --cask EkeMinusYou/suzuri/suzuri
 ```
 
 手動版がある場合は、別の入力ソースに切り替え、既存の `~/Library/Input Methods/Suzuri.app` を退避してから実行する。インストール後は [かな規則を設定](#設定) し、必要に応じてログインし直して入力ソースに Suzuri を追加する。アドホック署名で Apple の公証は受けていないため、macOS が起動を制限する場合がある。更新は `brew update` の後、同じ環境変数を指定して `brew upgrade --cask EkeMinusYou/suzuri/suzuri` を実行する。

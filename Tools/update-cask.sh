@@ -21,7 +21,7 @@ cask "suzuri" do
   url "https://api.github.com/repos/$repo/releases/assets/$id",
       header: [
         "Accept: application/octet-stream",
-        "Authorization: Bearer #{ENV["HOMEBREW_SUZURI_TOKEN"]}",
+        "Authorization: Bearer #{ENV["HOMEBREW_GITHUB_API_TOKEN"]}",
       ]
   name "Suzuri"
   desc "Local Japanese input method for Apple Silicon"

@@ -4,14 +4,14 @@ Apple Silicon、macOS 26 以降。非公開のソースリポジトリとこの 
 
 ```sh
 brew tap EkeMinusYou/suzuri git@github.com:EkeMinusYou/homebrew-suzuri.git
-HOMEBREW_SUZURI_TOKEN="$(gh auth token)" brew install --cask EkeMinusYou/suzuri/suzuri
+HOMEBREW_GITHUB_API_TOKEN="$(gh auth token)" brew install --cask EkeMinusYou/suzuri/suzuri
 ```
 
 更新は次のコマンドで行います。
 
 ```sh
 brew update
-HOMEBREW_SUZURI_TOKEN="$(gh auth token)" brew upgrade --cask EkeMinusYou/suzuri/suzuri
+HOMEBREW_GITHUB_API_TOKEN="$(gh auth token)" brew upgrade --cask EkeMinusYou/suzuri/suzuri
 ```
 
 トークンはコマンドの実行時だけ渡します。設定ファイルには書き込まないでください。
