@@ -69,23 +69,9 @@ struct PersonalDictionaryView: View {
       .disabled(busy)
       .task(id: [search, String(page), String(revision)]) { await reload() }
       .sheet(item: $editor) { draft in
-        Form {
-          Text(draft.original == nil ? "単語を追加" : "単語を編集").font(.headline)
-          TextField("読み", text: field(\.reading))
-          TextField("表記", text: field(\.word))
-          TextField("注釈", text: field(\.note))
-          if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
-          HStack {
-            Button("キャンセル") {
-              editor = nil
-              message = ""
-            }.keyboardShortcut(.cancelAction)
-            Button("保存") { if let editor { apply(editor.value, replacing: editor.original) } }
-              .keyboardShortcut(.defaultAction).disabled(editor?.value.valid != true)
-          }
-        }.padding(24).frame(width: 440).disabled(busy)
-          .onAppear { message = "" }
-          .interactiveDismissDisabled()
+        EntryForm(original: draft.original, value: draft.value, busy: $busy, message: $message) {
+          apply($0, replacing: draft.original)
+        }
       }
       .alert(
         "個人辞書から削除しますか？",
@@ -97,10 +83,6 @@ struct PersonalDictionaryView: View {
       } message: { entry in
         Text("「\(entry.reading)」→「\(entry.word)」")
       }
-  }
-
-  private func field(_ path: WritableKeyPath<PersonalEntry, String>) -> Binding<String> {
-    Binding(get: { editor?.value[keyPath: path] ?? "" }, set: { editor?.value[keyPath: path] = $0 })
   }
 
   private func reload() async {
@@ -144,5 +126,34 @@ struct PersonalDictionaryView: View {
         message = "辞書が変更されました。更新してからやり直してください。"
       } catch { message = "変更を保存できませんでした。" }
     }
+  }
+}
+
+private struct EntryForm: View {
+  @Environment(\.dismiss) private var dismiss
+  let original: PersonalEntry?
+  @State var value: PersonalEntry
+  @Binding var busy: Bool
+  @Binding var message: String
+  let save: (PersonalEntry) -> Void
+
+  var body: some View {
+    Form {
+      Text(original == nil ? "単語を追加" : "単語を編集").font(.headline)
+      TextField("読み", text: $value.reading)
+      TextField("表記", text: $value.word)
+      TextField("注釈", text: $value.note)
+      if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
+      HStack {
+        Button("キャンセル") {
+          message = ""
+          dismiss()
+        }.keyboardShortcut(.cancelAction)
+        Button("保存") { save(value) }.keyboardShortcut(.defaultAction)
+          .disabled(!value.valid || original == value)
+      }
+    }.padding(24).frame(width: 440).disabled(busy)
+      .onAppear { message = "" }
+      .interactiveDismissDisabled()
   }
 }
