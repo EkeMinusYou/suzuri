@@ -30,11 +30,20 @@ for setting in kana-rule.conf config.toml keybindings.toml; do
     exit 1
   fi
 done
-"$settings" --self-check
 terms="$app/Contents/Resources/terms.sqlite"
 if [ -f "$terms" ]; then
   test "$(sqlite3 -readonly "$terms" 'PRAGMA quick_check')" = ok
   test "$(sqlite3 -readonly "$terms" 'SELECT EXISTS(SELECT 1 FROM terms)')" = 1
   test "$(sqlite3 -readonly "$terms" 'SELECT EXISTS(SELECT 1 FROM annotations)')" = 1
 fi
+# Running a quarantined helper can prompt the desktop user even after notarization.
+for target in "$app" "$app/Contents/Helpers/SuzuriSettings.app" "$settings" "$binary"; do
+  if xattr -p com.apple.quarantine "$target" >/dev/null 2>&1; then
+    xcrun stapler validate "$app"
+    spctl --assess --type execute --verbose=2 "$app"
+    echo "Verified downloaded package without starting its executables"
+    exit 0
+  fi
+done
+"$settings" --self-check
 VECLIB_MAXIMUM_THREADS=1 nice -n 12 "$binary" --self-check
