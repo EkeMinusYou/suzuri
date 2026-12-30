@@ -339,7 +339,7 @@ func referenceAZIKReadings() throws {
   }
 }
 
-@Test func deleteOneVisibleCharacterAndPreserveTheRest() throws {
+@Test func deleteOneKanaFromTheReadingUnderThePreview() throws {
   var e = try editor()
   e.feed("kyp")
   let job = try #require(e.request)
@@ -349,20 +349,20 @@ func referenceAZIKReadings() throws {
   var forward = e
   _ = forward.act(.home)
   _ = forward.act(.delete)
-  #expect(forward.marked == "日" && forward.caret == 0)
+  #expect(forward.marked == "ょう" && forward.caret == 0)
   var candidate = e
   _ = candidate.act(.space)
   _ = candidate.act(.backspace)
-  #expect(candidate.marked == "今" && !candidate.selecting)
+  #expect(candidate.marked == "きょ" && !candidate.selecting)
   _ = e.act(.backspace)
   e.receive(response, for: job)
-  #expect(e.marked == "今" && e.caret == 1)
-  e.feed("ha")
+  #expect(e.marked == "きょ" && e.caret == 2)
   let next = try #require(e.request)
-  e.receive(Converter().predict(next), for: next)
-  #expect(e.marked == "今は")
+  #expect(next.reading == "きょ" && !next.pieces.contains(where: \.fixed))
+  e.receive(Response([next.pieces.merged("巨")]), for: next)
+  #expect(e.marked == "巨")
   _ = e.act(.backspace)
-  #expect(e.marked == "今")
+  #expect(e.marked == "き")
   _ = e.act(.backspace)
   #expect(e.marked.isEmpty)
 }

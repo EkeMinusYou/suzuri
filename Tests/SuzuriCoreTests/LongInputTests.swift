@@ -55,5 +55,5 @@ import Testing
   _ = e.act(.home)
   _ = e.act(.delete)
   #expect(!e.marked.contains("今日"))
-  #expect(e.marked.hasPrefix("日") && e.caret == 0)
+  #expect(e.marked.hasPrefix("ょうは") && e.caret == 0)
 }

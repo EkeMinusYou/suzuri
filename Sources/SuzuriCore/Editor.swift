@@ -386,9 +386,8 @@ public struct Editor: Sendable {
     choices = valid
     previewChoices = result.previewOnly
     guard live && !readingOnly, let first = valid.first else { return }
-    // Deleting a generated character can leave the same reading. A fresh
-    // prediction can then restore the entire old text, even repeatedly.
-    // Keep the candidate available for Space without undoing the edit.
+    // A shorter reading can still predict the entire old spelling. Keep
+    // that option available for Space without hiding the deletion.
     if let before = display.beforeDeletion, render(first).text.contains(before) { return }
     display.parts = first
   }
@@ -564,7 +563,7 @@ public struct Editor: Sendable {
     if timing != nil { input.discardTiming() }
     var saved = input
     saved.finishOkuri()
-    if let menu { saved.select(menu.selections, reason: .candidate) }
+    if let menu { saved.select(menu.selections) }
     previous = (event, saved, context)
     context = String((context + event.text).suffix(64))
     clear()
@@ -699,7 +698,7 @@ public struct Editor: Sendable {
     display.parts = menu.preview
     display.beforeDeletion = nil
     let selected = menu.selections
-    input.select(selected, reason: .candidate)
+    input.select(selected)
     cursor = menu.target.upperBound
     changedBoundary = changedBoundary || menu.adjustedBoundary
     manual = manual || !selected.isEmpty
@@ -985,7 +984,7 @@ public struct Editor: Sendable {
     case .backspace, .delete:
       let rendered = converting && !abbrev && input.okuriStart == nil
       let source = rendered ? (render(display.parts), display.parts) : nil
-      switch input.removal(backward: action == .backspace, rendered: source) {
+      switch input.removal(backward: action == .backspace, rules: rules, rendered: source) {
       case .gap(let position):
         display.exceptions.insert(position)
         manual = true
@@ -1009,7 +1008,7 @@ public struct Editor: Sendable {
       if action == .kana && marked == value { value = kana.reading }
       display.parts = kana.merged(value)
       display.parts[0].fixed = true
-      input.select(display.parts, reason: .script)
+      input.select(display.parts)
       manual = true
       choices = []
     default: return [.pass]

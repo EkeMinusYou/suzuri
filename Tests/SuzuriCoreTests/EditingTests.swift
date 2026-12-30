@@ -274,7 +274,7 @@ struct EditingTests {
     if action == .delete { _ = e.act(.home) }
     _ = e.act(action)
     let edited = try #require(e.request)
-    #expect(e.marked == "フリ" && edited.reading == "ふり")
+    #expect(e.marked == "ふり" && edited.reading == "ふり")
     #expect(edited.pieces.filter(\.fixed).isEmpty)
     e.receive(Response([edited.pieces.merged("不利")]), for: edited)
     #expect(e.marked == "不利")

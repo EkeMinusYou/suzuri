@@ -6,7 +6,7 @@ struct Composition: Sendable {
   var cursor = 0
   var okuriStart: Int?
 
-  // Keep key parsing separate across a restored commit and a following draft.
+  // Keep key parsing separate across restored commits and deletion sites.
   // This is a parsing boundary, not a constraint on phrase conversion.
   private struct Boundary: Sendable {
     var offset: Int
@@ -14,20 +14,8 @@ struct Composition: Sendable {
   }
   private var boundaries = [Boundary]()
 
-  enum Reason: Sendable { case candidate, script }
-  private struct Selection: Sendable {
-    var piece: Piece
-    let reason: Reason
-  }
-  private var selections = [Selection]()
+  private var selections = [Piece]()
   var hasSelections: Bool { !selections.isEmpty }
-
-  func canEditReading(of piece: Piece) -> Bool {
-    !piece.fixed
-      || selections.contains {
-        $0.reason == .candidate && $0.piece.range == piece.range
-      }
-  }
 
   func ruleLimit(from start: Int) -> Int {
     let boundary = boundaries.first { $0.offset > start }?.offset ?? strokes.count
@@ -39,26 +27,31 @@ struct Composition: Sendable {
   }
 
   mutating func apply(_ edit: CompositionEdit) {
-    selections = selections.compactMap { selection in
-      edit.preserving(selection.piece).map { Selection(piece: $0, reason: selection.reason) }
-    }
+    selections = selections.compactMap(edit.preserving)
     boundaries = boundaries.compactMap { boundary in
       edit.boundary(boundary.offset).map { Boundary(offset: $0, okuri: boundary.okuri) }
     }
     strokes.replaceSubrange(edit.range, with: edit.replacement)
     cursor = edit.cursor
+    // Removing a whole rule can bring two unrelated keys together.
+    if edit.replacement.isEmpty, !edit.range.isEmpty, cursor > 0, cursor < strokes.count,
+      strokes[cursor - 1].kind == .key, strokes[cursor].kind == .key
+    {
+      boundaries.append(Boundary(offset: cursor, okuri: false))
+      boundaries.sort { $0.offset < $1.offset }
+    }
   }
 
   // Only explicit user choices can constrain future predictions. Literals already
   // carry their own protection on the original strokes.
-  mutating func select(_ pieces: [Piece], reason: Reason) {
+  mutating func select(_ pieces: [Piece]) {
     guard !pieces.isEmpty else { return }
-    selections.removeAll { item in pieces.contains { $0.range.overlaps(item.piece.range) } }
+    selections.removeAll { item in pieces.contains { $0.range.overlaps(item.range) } }
     for var piece in pieces {
       piece.fixed = true
-      selections.append(Selection(piece: piece, reason: reason))
+      selections.append(piece)
     }
-    selections.sort { $0.piece.range.lowerBound < $1.piece.range.lowerBound }
+    selections.sort { $0.range.lowerBound < $1.range.lowerBound }
   }
 
   mutating func finishOkuri() {
@@ -78,21 +71,17 @@ struct Composition: Sendable {
     } else {
       boundaries = prior.boundaries
     }
-    selections =
-      prior.selections
-      + selections.map {
-        Selection(piece: $0.piece.shifted(by: offset), reason: $0.reason)
-      }
+    selections = prior.selections + selections.map { $0.shifted(by: offset) }
     strokes = prior.strokes + strokes
     cursor += offset
     okuriStart = okuriStart.map { $0 + offset }
   }
 
   func completes(_ ch: Character, rules: Rules) -> Bool {
-    guard !selections.contains(where: { $0.piece.range.contains(cursor - 1) }) else { return false }
+    guard !selections.contains(where: { $0.range.contains(cursor - 1) }) else { return false }
     let edge = max(
       boundaries.last { $0.offset < cursor }?.offset ?? 0,
-      selections.last { $0.piece.range.upperBound <= cursor }?.piece.range.upperBound ?? 0)
+      selections.last { $0.range.upperBound <= cursor }?.range.upperBound ?? 0)
     return rules.completes(strokes, at: cursor, with: ch, lowerBound: max(edge, okuriStart ?? 0))
   }
 
@@ -115,14 +104,19 @@ struct Composition: Sendable {
     return result
   }
 
-  func reading(_ rules: Rules) -> [Piece] {
+  func reading(_ rules: Rules, expandingSelections: Bool = false) -> [Piece] {
     if selections.isEmpty { return parse(rules, in: strokes.indices) }
     var result = [Piece]()
     var start = 0
     for selection in selections {
-      result += parse(rules, in: start..<selection.piece.range.lowerBound)
-      result.append(selection.piece)
-      start = selection.piece.range.upperBound
+      result += parse(rules, in: start..<selection.range.lowerBound)
+      if expandingSelections {
+        let expanded = parse(rules, in: selection.range)
+        result += expanded.reading == selection.reading ? expanded : [selection]
+      } else {
+        result.append(selection)
+      }
+      start = selection.range.upperBound
     }
     result += parse(rules, in: start..<strokes.count)
     return result
@@ -173,12 +167,6 @@ struct CompositionDisplay: Sendable {
       parts.replaceSubrange(oldEnd..., with: fresh[newEnd...])
     } else {
       parts = fresh
-    }
-    if let surface = edit.surface {
-      for i in parts.indices {
-        let index = parts[i].range.lowerBound - edit.range.lowerBound
-        if surface.indices.contains(index) { parts[i].text = String(surface[index]) }
-      }
     }
   }
 }

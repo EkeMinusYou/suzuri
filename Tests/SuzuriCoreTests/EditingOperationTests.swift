@@ -38,9 +38,9 @@ struct EditingOperationTests {
   @Test(arguments: [Action.backspace, .delete])
   func deletionRejectsRestoredPreviewButAllowsSelectionAndNewInput(action: Action) throws {
     var e = Editor(rules: try Rules("ka,か"))
-    e.feed(":ka")
+    e.feed(":kaka")
     let initial = try #require(e.request)
-    let expanded = action == .backspace ? "か！" : "！か"
+    let expanded = "かか！"
     e.receive(Response([initial.pieces.merged(expanded)]), for: initial)
     if action == .delete { _ = e.act(.home) }
     _ = e.act(action)
@@ -66,7 +66,27 @@ struct EditingOperationTests {
     #expect(e.marked == "文中 ABC 末尾")
     _ = e.act(.home)
     _ = e.act(.delete)
-    #expect(e.marked == "中 ABC 末尾" && e.caret == 0)
+    #expect(e.marked == "いうえおかきくけこ" && e.caret == 0)
+  }
+
+  @Test(arguments: [Action.backspace, .delete])
+  func middleDeletionPreservesAdjacentReadings(action: Action) throws {
+    let rules = try Rules("ga,が\nkk,っ,ッ,ｯ,k\nko,こ\nu,う\nch,ちゅう\nchu,ちゅ")
+    for (keys, before, after) in [("gakkou", "がっこう", "がっう"), ("chkou", "ちゅうこう", "ちゅうう")] {
+      var e = Editor(rules: rules)
+      e.feed(":" + keys)
+      let job = try #require(e.request)
+      try #require(job.reading == before)
+      e.receive(Response([job.pieces.merged("仮")]), for: job)
+      _ = e.act(.left)
+      if action == .delete {
+        _ = e.act(.left)
+        _ = e.act(.left)
+      }
+      _ = e.act(action)
+      #expect(e.request?.reading == after && e.caret == after.count - 1)
+      #expect(e.request?.pieces.contains(where: \.fixed) == false)
+    }
   }
 
   @Test func completionUsesReadingsAndInvalidatesDeferredMenu() throws {

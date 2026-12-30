@@ -146,14 +146,39 @@ func controlHDoesNotLoopOnExpandedPreview(suffix: String) throws {
   try predict(&h)
   let text = "どうして" + suffix
   try #require(h.doc.body.string == "▽" + text)
-  for count in 1...suffix.count + 1 {
+  for reading in ["どうし", "どう", "ど"] {
     let handled = h.key("h", code: 4, flags: .control)
     try #require(handled)
-    let expected = "▽" + text.dropLast(count)
+    let expected = "▽" + reading
     try #require(h.doc.body.string == expected)
-    #expect(h.editor.request?.reading == String(text.dropLast(count)))
+    #expect(h.editor.request?.reading == reading)
     try predict(&h)
     try #require(h.doc.body.string == expected)
+  }
+}
+
+@MainActor @Test(arguments: ["backspace", "ctrl-h", "delete", "ctrl-d"])
+func deleteKanaBehindConvertedText(key: String) throws {
+  var h = try Harness()
+  h.type(":kyp")
+  let job = try #require(h.editor.request)
+  let pending = PendingUpdate(request: job, owner: DraftOwner(h.doc))
+  let response = Response([job.pieces.merged("今日")])
+  let delivery = try #require(pending.prepare(response, editor: &h.editor, to: h.doc))
+  _ = delivery.send(h.editor)
+  try #require(h.doc.body.string == "▽今日")
+  let forward = key == "delete" || key == "ctrl-d"
+  if forward { h.key("a", code: 0, flags: .control) }
+  for reading in (forward ? ["ょう", "う", ""] : ["きょ", "き", ""]) {
+    let handled: Bool
+    switch key {
+    case "ctrl-h": handled = h.key("h", code: 4, flags: .control)
+    case "ctrl-d": handled = h.key("d", code: 2, flags: .control)
+    case "backspace": handled = h.key("", code: 51)
+    default: handled = h.key("", code: 117)
+    }
+    #expect(handled)
+    #expect(h.doc.body.string == "▽" + reading)
   }
 }
 
@@ -841,7 +866,7 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   h.editor.dictionary = ["きょう": ["今日", "京"]]
   h.key("/", flags: .control)
   h.key("", code: 51)
-  #expect(h.doc.body.string == "👩‍💻▽今。")
+  #expect(h.doc.body.string == "👩‍💻▽きょ。")
   h.type("ha")
   h.key("", code: 53)
   #expect(h.doc.body.string == "👩‍💻今日。")

@@ -5,15 +5,12 @@ struct CompositionEdit {
   let range: Range<Int>
   let replacement: [Stroke]
   let cursor: Int
-  let surface: [Character]?
   var delta: Int { replacement.count - range.count }
 
-  init(_ range: Range<Int>, _ replacement: [Stroke], caret: Int? = nil, surface: [Character]? = nil)
-  {
+  init(_ range: Range<Int>, _ replacement: [Stroke], caret: Int? = nil) {
     self.range = range
     self.replacement = replacement
     self.cursor = range.lowerBound + (caret ?? replacement.count)
-    self.surface = surface
   }
 
   // Boundaries touching an edit must be recomputed. Protected spans, in
@@ -65,38 +62,55 @@ extension Composition {
     case replace(CompositionEdit, measurable: Bool)
   }
 
-  func removal(backward: Bool, rendered: (Layout, [Piece])?) -> Removal? {
+  func removal(backward: Bool, rules: Rules, rendered: (Layout, [Piece])?) -> Removal? {
     guard let (layout, parts) = rendered else {
       let i = cursor - (backward ? 1 : 0)
       guard strokes.indices.contains(i) else { return nil }
       return .replace(CompositionEdit(i..<i + 1, []), measurable: true)
     }
-    let position = layout.positions[cursor] ?? layout.text.count
-    if layout.spaces[position] == cursor { return .gap(cursor) }
-    let target = position - (backward ? 1 : 0)
-    guard target >= 0, target < layout.text.count else { return nil }
-    if let boundary = layout.spaces[target] { return .gap(boundary) }
-    // A single model piece can contain multiple automatic spaces.
-    var index = target - layout.spaces.keys.filter { $0 < target }.count
-    for part in parts {
-      let count = part.text.count
-      if index >= count {
-        index -= count
+    // Only automatic spaces belong to the display rather than the reading.
+    if let position = layout.positions[cursor], layout.spaces[position] == cursor {
+      return .gap(cursor)
+    }
+
+    // Resolve the stroke cursor within the original rules, independently of
+    // how the current prediction or candidate grouped and spelled them.
+    let source = reading(rules, expandingSelections: true)
+    var target = backward ? -1 : 0
+    for part in source where part.range.lowerBound < cursor {
+      let consumed = min(cursor, part.range.upperBound) - part.range.lowerBound
+      target += consumed * part.reading.count / part.range.count
+    }
+    guard target >= 0 else { return nil }
+    for (index, part) in source.enumerated() {
+      if target >= part.reading.count {
+        target -= part.reading.count
         continue
       }
-      let editable = canEditReading(of: part)
-      let mapped =
-        editable && part.text != part.reading && count == part.reading.count
-        && part.reading.applyingTransform(.hiraganaToKatakana, reverse: false) == part.text
-      var remaining = (mapped ? part.reading : part.text).map { ch in
-        let kana = editable && (("ぁ"..."ゖ").contains(ch) || ch == "ー")
-        return Stroke(char: ch, kind: kana ? .retainedKana : .literal)
+      // A carry rule can depend on the first key of the deleted rule.
+      // Retain its kana too if its own keys no longer produce that reading.
+      var start = index
+      var offset = target
+      while start > 0 {
+        let prior = source[start - 1]
+        guard !prior.fixed, rules.parse(strokes, prior.range).reading != prior.reading else {
+          break
+        }
+        start -= 1
+        offset += prior.reading.count
       }
-      remaining.remove(at: index)
-      var surface = mapped ? Array(part.text) : nil
-      surface?.remove(at: index)
-      let change = CompositionEdit(part.range, remaining, caret: index, surface: surface)
-      return .replace(change, measurable: part.text == part.reading && !part.fixed)
+      var remaining = source[start...index].flatMap { piece in
+        piece.reading.map { Stroke(char: $0, kind: .retainedKana) }
+      }
+      remaining.remove(at: offset)
+      let range = source[start].range.lowerBound..<part.range.upperBound
+      let change = CompositionEdit(range, remaining, caret: offset)
+      let measurable =
+        start == index
+        && parts.contains {
+          $0.range.contains(part.range.lowerBound) && !$0.fixed && $0.text == $0.reading
+        }
+      return .replace(change, measurable: measurable)
     }
     return nil
   }
