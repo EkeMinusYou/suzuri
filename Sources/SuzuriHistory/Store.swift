@@ -91,6 +91,12 @@ public final class Store {
         day INTEGER, layout TEXT, rule INTEGER, converting INTEGER, bucket INTEGER, n INTEGER,
         PRIMARY KEY(day,layout,rule,converting,bucket)) WITHOUT ROWID
       """)
+    try run(
+      """
+      CREATE TABLE IF NOT EXISTS typing_metrics(
+        day INTEGER, layout TEXT, converting INTEGER, kind TEXT, symbols TEXT, bucket INTEGER, n INTEGER,
+        PRIMARY KEY(day,layout,converting,kind,symbols,bucket)) WITHOUT ROWID
+      """)
     try setupDictionaries()
     generation = try epoch()
   }

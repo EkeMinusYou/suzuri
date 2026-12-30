@@ -101,17 +101,23 @@ public struct Editor: Sendable {
   private var adjacent = false
   private var afterAbbreviation = false
   package mutating func breakAdjacency() {
+    typingRun = TypingRun()
+    deletion = nil
     adjacent = false
     afterAbbreviation = false
   }
   private var strokes = [Stroke]()
+  private var typingRun = TypingRun()
+  private var deletion: TypingDeletion?
   private var timing: TypingTime?
   private var sequence = 0
   private var samples = [TypingSample]()
 
   package mutating func beginTypingEvent(at time: Double, token: String?) {
     sequence += 1
-    if timing != nil && token == nil {
+    if timing?.token != token {
+      typingRun = TypingRun()
+      deletion = nil
       for i in strokes.indices { strokes[i].timing = nil }
     }
     timing = token.map { TypingTime(token: $0, seconds: time, sequence: sequence) }
@@ -128,23 +134,22 @@ public struct Editor: Sendable {
     while start < end {
       let limit = okuriStart.flatMap { $0 > start ? $0 : nil } ?? strokes.count
       guard let rule = rules.match(strokes[start..<limit]) else {
+        typingRun = TypingRun()
         start += 1
         continue
       }
       defer { start += rule.consumed }
-      guard start + rule.consumed <= end, rule.measurable else { continue }
+      guard start + rule.consumed <= end, rule.measurable else {
+        typingRun = TypingRun()
+        continue
+      }
       let keys = strokes[start..<(start + rule.keys.count)]
       let times = keys.compactMap(\.timing)
       guard times.count == keys.count, times.allSatisfy({ $0.token == timing?.token }) else {
         continue
       }
-      let intervals = zip(times, times.dropFirst()).compactMap { a, b -> Int? in
-        let delta = b.seconds - a.seconds
-        guard b.sequence == a.sequence + 1, delta > 0, delta <= 0.5 else { return nil }
-        return Int((delta * 1000).rounded())
-      }
       samples.append(
-        TypingSample(rule: rules.index(of: rule), converting: converting, intervals: intervals))
+        typingRun.measure(rule, keys: keys, times: times, rules: rules, converting: converting))
     }
   }
   private var locked = [Piece]()
@@ -616,7 +621,14 @@ public struct Editor: Sendable {
       }
       if let tail, "。！？".contains(tail), !")!?.".contains(ch) { effects = commit() }
     }
-    edit(cursor..<cursor, [Stroke(char: ch, literal: abbrev, timing: abbrev ? nil : timing)])
+    var stroke = Stroke(char: ch, literal: abbrev, timing: abbrev ? nil : timing)
+    if let deletion, let timing, !abbrev, deletion.layout == rules.layoutID,
+      deletion.time.distance(to: timing) != nil
+    {
+      stroke.correction = deletion.target
+    }
+    deletion = nil
+    edit(cursor..<cursor, [stroke])
     if okuriStart != nil {
       segments = parsed()
       if splitOkuri(segments) != nil { effects += act(.space) }
@@ -943,6 +955,7 @@ public struct Editor: Sendable {
       moveMenu(action)
       return []
     }
+    let wasSelecting = selecting
     if selecting { accept() }
     switch action {
     case .left, .right, .home, .end:
@@ -958,6 +971,21 @@ public struct Editor: Sendable {
         return []
       }
       let backward = action == .backspace
+      func trackDeletion(_ range: Range<Int>, whole: Bool = false) -> TypingDeletion? {
+        guard !wasSelecting, !abbrev, !registering, let timing, !range.isEmpty,
+          strokes[range].allSatisfy({ $0.timing?.token == timing.token })
+        else { return nil }
+        let key = range.count == 1 ? rules.inputID(strokes[range.lowerBound].char) : nil
+        var ruleID: Int?
+        if whole, let rule = rules.match(strokes[range]), rule.measurable,
+          rule.consumed == range.count, rule.reading.count == 1
+        {
+          ruleID = rules.index(of: rule)
+        }
+        guard key != nil || ruleID != nil else { return nil }
+        return TypingDeletion(
+          target: .init(key: key, rule: ruleID), time: timing, layout: rules.layoutID)
+      }
       if converting && !abbrev && okuriStart == nil {
         // A rendered character can cover several strokes, or just part of
         // one AZIK expansion. Keep the surviving surface of the edited piece.
@@ -971,12 +999,16 @@ public struct Editor: Sendable {
         var remaining = part.text.map { Stroke(char: $0, literal: true) }
         let index = remaining.count - (end - target)
         guard remaining.indices.contains(index) else { return [] }
+        if part.text == part.reading && !part.fixed {
+          deletion = trackDeletion(part.range, whole: remaining.count == 1)
+        }
         remaining.remove(at: index)
         edit(part.range, remaining)
         cursor = part.range.lowerBound + index
       } else {
         let i = cursor - (backward ? 1 : 0)
         guard strokes.indices.contains(i) else { return [] }
+        deletion = trackDeletion(i..<i + 1)
         edit(i..<i + 1, [])
       }
       if !hasMarkedText { return [.clear] }

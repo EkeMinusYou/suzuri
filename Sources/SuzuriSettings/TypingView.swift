@@ -6,6 +6,7 @@ struct TypingView: View {
   @State private var enabled = false
   @State private var report = TypingReport()
   @State private var converting: Bool?
+  @State private var page = MetricPage.rules
   @State private var sort = Order.frequency
   @State private var confirm = false
   @State private var error = ""
@@ -35,7 +36,7 @@ struct TypingView: View {
         Button("更新") { load() }
         Button("統計を削除…") { confirm = true }
       }
-      Text("学習が有効なアプリのみ。規則ごとの回数と打鍵間隔の分布をこの Mac に28日間保存します。規則から短い読みが分かります。").font(.caption)
+      Text("学習が有効なアプリのみ。最大4文字のかな列、キーの組み合わせ・間隔、打ち直しの集計をこの Mac に28日間保存します。").font(.caption)
         .foregroundStyle(.secondary)
       if !error.isEmpty { Text(error).foregroundStyle(.red).font(.caption) }
       Divider()
@@ -52,24 +53,31 @@ struct TypingView: View {
           Text("変換中").tag(true as Bool?)
         }.labelsHidden().pickerStyle(.segmented).frame(width: 230)
       }
-      HStack {
-        Text("\(report.days)日  ·  \(report.kana)かな  ·  \(report.strokes)打鍵")
-        Spacer()
-        Picker("並び順", selection: $sort) {
-          ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }.fixedSize()
+      Picker("", selection: $page) {
+        ForEach(MetricPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+      }.labelsHidden().pickerStyle(.segmented)
+      if page == .rules {
+        HStack {
+          Text("\(report.days)日  ·  \(report.kana)かな  ·  \(report.strokes)打鍵")
+          Spacer()
+          Picker("並び順", selection: $sort) {
+            ForEach(Order.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+          }.fixedSize()
+        }
+        HStack {
+          Text("読み").frame(width: 68, alignment: .leading)
+          Text("キー").frame(width: 72, alignment: .leading)
+          Spacer()
+          Text("回数").frame(width: 58, alignment: .trailing)
+          Text("打鍵数").frame(width: 68, alignment: .trailing)
+          Text("間隔中央値").frame(width: 84, alignment: .trailing)
+        }.foregroundStyle(.secondary).font(.caption).padding(.horizontal, 10)
+        ranking
+        Text("間隔は規則内の連続打鍵のみ。500 ms 超を除き、30回以上の観測で表示します。").font(.caption).foregroundStyle(.secondary)
+      } else {
+        MetricView(page: page, report: report)
       }
-      HStack {
-        Text("読み").frame(width: 68, alignment: .leading)
-        Text("キー").frame(width: 72, alignment: .leading)
-        Spacer()
-        Text("回数").frame(width: 58, alignment: .trailing)
-        Text("打鍵数").frame(width: 68, alignment: .trailing)
-        Text("間隔中央値").frame(width: 84, alignment: .trailing)
-      }.foregroundStyle(.secondary).font(.caption).padding(.horizontal, 10)
-      ranking
-      Text("間隔は規則内の連続打鍵のみ。500 ms 超を除き、30回以上の観測で表示します。").font(.caption).foregroundStyle(.secondary)
-    }.padding(16).disabled(busy)
+    }.padding(14).disabled(busy)
       .onAppear { load() }
       .onChange(of: converting) { _ in load() }
       .alert("すべての配列の打鍵統計を削除しますか？", isPresented: $confirm) {

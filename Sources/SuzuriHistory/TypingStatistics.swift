@@ -19,6 +19,17 @@ package struct TypingReport: Sendable {
     }
   }
   package var rows: [Row] = []
+  package var sequences = [String: Int]()
+  package var keys = [Character: Int]()
+  package var corrections = [Character: Int]()
+  package var completed = [String: Int]()
+  package var replaced = [String: Int]()
+  package var pairs = [String: KeyPair]()
+  package var daily = [Int: Day]()
+  package struct Day: Sendable {
+    package var strokes = 0
+    package var kana = 0
+  }
   package var days = 0
   package var kana: Int { rows.reduce(0) { $0 + $1.count * $1.rule.reading.count } }
   package var strokes: Int { rows.reduce(0) { $0 + $1.strokes } }
@@ -42,17 +53,19 @@ extension Store {
   // Invalidate pending writes, including those from another process.
   func clearTyping() throws {
     try run("DELETE FROM typing")
+    try run("DELETE FROM typing_metrics")
     try run("UPDATE typing_consent SET token=?", [UUID().uuidString])
   }
 
   package func resetTyping() throws { try transaction { try clearTyping() } }
 
   private func day(_ date: Date) -> Int {
-    Calendar.current.ordinality(of: .day, in: .era, for: date)!
+    Calendar(identifier: .gregorian).ordinality(of: .day, in: .era, for: date)!
   }
 
   package func pruneTyping(now: Date = Date()) throws {
     try run("DELETE FROM typing WHERE day < ?", [String(day(now) - 27)])
+    try run("DELETE FROM typing_metrics WHERE day < ?", [String(day(now) - 27)])
   }
 
   package func recordTyping(
@@ -62,7 +75,11 @@ extension Store {
     let today = String(day(now))
     try transaction {
       guard try typingToken() == token else { return }
+      var counts = [Bool: [TypingMetric: Int]]()
       for sample in samples {
+        for metric in sample.metrics {
+          counts[sample.converting, default: [:]][metric, default: 0] += 1
+        }
         // -1 counts complete rules. Other buckets store intervals rounded to 10 ms.
         for bucket in [-1] + sample.intervals.map({ (($0 + 5) / 10) * 10 }) {
           try run(
@@ -73,6 +90,19 @@ extension Store {
             [today, layout, String(sample.rule), sample.converting ? "1" : "0", String(bucket)])
         }
       }
+      for (mode, metrics) in counts {
+        for (metric, count) in metrics {
+          try run(
+            """
+            INSERT INTO typing_metrics VALUES(?,?,?,?,?,?,?)
+            ON CONFLICT DO UPDATE SET n=n+excluded.n
+            """,
+            [
+              today, layout, mode ? "1" : "0", metric.kind.rawValue, metric.symbols,
+              String(metric.bucket), String(count),
+            ])
+        }
+      }
     }
   }
 
@@ -81,7 +111,8 @@ extension Store {
   ) throws -> TypingReport {
     try pruneTyping(now: now)
     var rows = [Int: TypingReport.Row]()
-    var days = Set<String>()
+    var report = TypingReport()
+    let today = day(now)
     try run(
       """
       SELECT day,rule,converting,bucket,n FROM typing WHERE layout=? AND day<=?
@@ -91,19 +122,132 @@ extension Store {
         let index = Int(column(stmt, 1)), rules.definitions.indices.contains(index),
         let bucket = Int(column(stmt, 3)), let n = Int(column(stmt, 4))
       else { return }
-      days.insert(column(stmt, 0))
+      guard let date = Int(column(stmt, 0)) else { return }
       if rows[index] == nil {
         rows[index] = .init(id: index, rule: rules.definitions[index])
       }
       if bucket == -1 {
         rows[index]?.count += n
+        report.daily[today - date, default: .init()].strokes +=
+          n * rules.definitions[index].consumed
+        report.daily[today - date, default: .init()].kana +=
+          n * rules.definitions[index].reading.count
       } else {
         rows[index]?.histogram[bucket, default: 0] += n
       }
     }
-    var report = TypingReport()
-    report.days = days.count
+    let mode = converting.map { " AND converting=" + ($0 ? "1" : "0") } ?? ""
+    try run(
+      """
+      SELECT kind,symbols,bucket,SUM(n) FROM typing_metrics
+      WHERE layout=? AND day<=?\(mode) GROUP BY kind,symbols,bucket
+      """, [rules.layoutID, String(today)]
+    ) { stmt in
+      guard let kind = TypingMetric.Kind(rawValue: column(stmt, 0)),
+        let bucket = Int(column(stmt, 2)), let n = Int(column(stmt, 3))
+      else { return }
+      if kind == .completed || kind == .replaced {
+        guard let index = Int(column(stmt, 1)), rules.definitions.indices.contains(index) else {
+          return
+        }
+        let rule = rules.definitions[index]
+        let label = rule.reading + " · " + rule.keys
+        if kind == .completed { report.completed[label] = n } else { report.replaced[label] = n }
+        return
+      }
+      var text = ""
+      for part in column(stmt, 1).split(separator: ".") {
+        guard let id = Int(part), rules.alphabet.indices.contains(id) else { return }
+        text.append(rules.alphabet[id])
+      }
+      guard let first = text.first else { return }
+      switch kind {
+      case .completed, .replaced: break
+      case .kana: report.sequences[text] = n
+      case .key: report.keys[first] = n
+      case .correction: report.corrections[first] = n
+      case .within, .across:
+        report.pairs[text, default: KeyPair()].add(bucket, count: n, across: kind == .across)
+      }
+    }
+    report.days = report.daily.count
     report.rows = rows.values.sorted { $0.id < $1.id }
     return report
+  }
+}
+
+package struct KeyPair: Sendable {
+  private var within = [Int: Int]()
+  private var across = [Int: Int]()
+  mutating func add(_ ms: Int, count: Int, across boundary: Bool) {
+    if boundary { across[ms, default: 0] += count } else { within[ms, default: 0] += count }
+  }
+  package func distribution(across boundary: Bool?) -> Distribution {
+    let values =
+      boundary.map { $0 ? across : within } ?? within.merging(across, uniquingKeysWith: +)
+    return Distribution(values)
+  }
+  package struct Distribution: Sendable {
+    package let count: Int
+    package let median: Int
+    package let p90: Int
+    init(_ values: [Int: Int]) {
+      let n = values.values.reduce(0, +)
+      let sorted = values.sorted { $0.key < $1.key }
+      func percentile(_ percent: Int) -> Int {
+        var remaining = (n * percent + 99) / 100
+        for (ms, count) in sorted {
+          remaining -= count
+          if remaining <= 0 { return ms }
+        }
+        return 0
+      }
+      count = n
+      median = percentile(50)
+      p90 = percentile(90)
+    }
+  }
+}
+
+package struct Fingering {
+  package static let names = [
+    "左小指", "左薬指", "左中指", "左人差し指", "左親指", "右親指", "右人差し指", "右中指", "右薬指", "右小指",
+  ]
+  package let map: [Character: Int]
+  package init?(_ groups: [String]) {
+    guard groups.count == Self.names.count else { return nil }
+    var mapping = [Character: Int]()
+    for (index, group) in groups.enumerated() {
+      for key in group {
+        guard mapping.updateValue(index, forKey: key) == nil else { return nil }
+      }
+    }
+    guard !mapping.isEmpty else { return nil }
+    map = mapping
+  }
+  package struct Load {
+    package var fingers = Array(repeating: 0, count: Fingering.names.count)
+    package var mapped: Int { fingers.reduce(0, +) }
+    package var completed = [String: Int]()
+    package var replaced = [String: Int]()
+    package var pairs = 0
+    package var sameFinger = 0
+    package var alternate = 0
+    package var repeated = 0
+  }
+  package func load(_ report: TypingReport) -> Load {
+    var result = Load()
+    for (key, n) in report.keys {
+      if let finger = map[key] { result.fingers[finger] += n }
+    }
+    for (pair, stats) in report.pairs {
+      guard let first = pair.first, let last = pair.last, let a = map[first], let b = map[last]
+      else { continue }
+      let n = stats.distribution(across: nil).count
+      result.pairs += n
+      if first == last { result.repeated += n } else if a == b { result.sameFinger += n }
+      if (a < 5) != (b < 5) { result.alternate += n }
+    }
+    return result
   }
 }

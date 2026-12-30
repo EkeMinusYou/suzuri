@@ -23,6 +23,10 @@ public struct Rules: Sendable {
   }
   package private(set) var layoutID: String
   package private(set) var definitions: [Definition] = []
+  package private(set) var alphabet = [Character]()
+  private var symbolIDs = [Character: Int]()
+  func symbolID(_ ch: Character) -> Int { symbolIDs[ch]! }
+  func inputID(_ ch: Character) -> Int? { symbolIDs[ch] }
   private var indices = [String: Int]()
   private var prefixes = Set<String>()
   private var longest = 1
@@ -50,6 +54,9 @@ public struct Rules: Sendable {
       longest = max(longest, key.count)
     }
     definitions = map.values.sorted { $0.keys < $1.keys }
+    alphabet = Set(definitions.filter(\.measurable).flatMap { Array($0.keys) + Array($0.reading) })
+      .sorted()
+    symbolIDs = Dictionary(uniqueKeysWithValues: alphabet.enumerated().map { ($1, $0) })
     var hash = SHA256()
     for (index, rule) in definitions.enumerated() {
       indices[rule.keys] = index
@@ -138,6 +145,7 @@ struct Stroke: Sendable, Equatable {
   let literal: Bool
   var abbreviation = false
   var timing: TypingTime?
+  var correction: TypingDeletion.Target?
 }
 public struct Piece: Sendable, Equatable {
   public var range: Range<Int>
