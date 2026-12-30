@@ -105,11 +105,17 @@ final class Controller: IMKInputController, @unchecked Sendable {
   private func inputMenu() -> NSMenu {
     let menu = NSMenu()
     menu.addItem(withTitle: "Suzuri 設定…", action: #selector(openPreferences), keyEquivalent: "")
+    let stats = NSMenu()
+    for line in PredictionWork.diagnostics {
+      stats.addItem(withTitle: line, action: nil, keyEquivalent: "").isEnabled = false
+    }
+    menu.addItem(withTitle: "変換の計測", action: nil, keyEquivalent: "").submenu = stats
     if let state = try? AdvisorState.load(), let trial = state.trial {
-      let running = (try? ShortcutEnvironment(folder: ShortcutEnvironment.folder)).map { env in
-        let active = state.active(env)
-        return active.last?.id == trial.id && (try? state.resolved(env, using: active)) != nil
-      } ?? false
+      let running =
+        (try? ShortcutEnvironment(folder: ShortcutEnvironment.folder)).map { env in
+          let active = state.active(env)
+          return active.last?.id == trial.id && (try? state.resolved(env, using: active)) != nil
+        } ?? false
       let label = running ? "短縮入力を試用中" : "短縮入力の試用停止中"
       menu.addItem(
         withTitle: label + "（" + trial.additions.map(\.keys).joined(separator: "・") + "）",
@@ -213,14 +219,14 @@ final class Controller: IMKInputController, @unchecked Sendable {
     canDefer: Bool = false
   ) -> Bool {
     if editor.selecting, let request = editor.request {
-      let prediction = predictionFor(request, opening: true)
+      let prediction = predictionFor(request)
       if prior?.selecting != true {
         if canDefer {
           editor.deferMenu()
           prediction.requestMenu()
         } else {
           editor.receive(
-            prediction.synchronousMenu() ?? Response([]), for: request, openingMenu: true)
+            prediction.synchronousMenu(), for: request, openingMenu: true)
         }
       }
     }
@@ -255,10 +261,10 @@ final class Controller: IMKInputController, @unchecked Sendable {
     preview.show(editor, input, prior: prior, error: error)
     guard revision == draft.revision else { return handled }
     if handled, let request = editor.request, let owner {
-      let pending = PendingUpdate(request: request, owner: owner)
+      var pending = PendingUpdate(request: request, owner: owner)
       predictionFor(request).deliver = { [weak self] response in
         guard let self else { return }
-        if !response.previewOnly { self.work = nil }
+        if !response.previewOnly && !response.provisional { self.work = nil }
         guard let target = self.client(),
           let update = self.draft.prepare({ snapshot in
             pending.prepare(response, editor: &snapshot, to: target)
@@ -270,19 +276,20 @@ final class Controller: IMKInputController, @unchecked Sendable {
         let current = DraftOwner(target)
         guard revision == self.draft.revision else { return }
         self.owner = current
+        if response.provisional { pending = PendingUpdate(request: request, owner: current) }
         self.preview.show(self.editor, target, error: self.error)
       }
     }
     return handled
   }
-  private func predictionFor(_ request: Request, opening: Bool = false) -> PredictionWork {
+  private func predictionFor(_ request: Request) -> PredictionWork {
     if let work, work.matches(request) { return work }
     work?.cancel()
     let config = settings
     let light: @Sendable () async -> Response = {
       await pipeline.predict(request, settings: config, preview: true)
     }
-    let next = PredictionWork(request, preview: opening ? nil : light) {
+    let next = PredictionWork(request, preview: light) {
       await pipeline.predict(request, settings: config)
     }
     work = next
@@ -401,6 +408,7 @@ let app = NSApplication.shared
 guard let id = Bundle.main.bundleIdentifier,
   let name = Bundle.main.object(forInfoDictionaryKey: "InputMethodConnectionName") as? String
 else { exit(2) }
+Task.detached(priority: .userInitiated) { await pipeline.prepareConversion() }
 let server = IMKServer(name: name, bundleIdentifier: id)
 Task.detached(priority: .background) {
   while !Task.isCancelled {

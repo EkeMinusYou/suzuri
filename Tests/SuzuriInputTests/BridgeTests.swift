@@ -328,7 +328,7 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
   _ = h.editor.act(.space)
   let response: Response = await withCheckedContinuation { continuation in
     work.deliver = { continuation.resume(returning: $0) }
-    work.requestMenu()
+    work.requestMenu(timeout: .milliseconds(250))
   }
   h.editor.receive(response, for: menu)
   #expect(h.editor.candidates.prefix(2) == ["京", "今日"])
@@ -607,4 +607,68 @@ func onlyIdleEnterReachesHost(code: UInt16) throws {
     h.type("ha")
     #expect(h.doc.body.string == output + "は")
   }
+}
+
+@MainActor @Test func deadlineUsesLiveModelThenOnlyAppendsNewSpellings() async throws {
+  var h = try Harness()
+  h.type(":kyp")
+  let job = try #require(h.editor.request)
+  let work = PredictionWork(
+    job,
+    preview: {
+      var r = Response([job.pieces.merged("京")])
+      r.previewOnly = true
+      r.usedModel = true
+      return r
+    }
+  ) {
+    try? await Task.sleep(for: .milliseconds(100))
+    return Response([job.pieces.merged("京城"), job.pieces.merged("今日")])
+  }
+  defer { work.cancel() }
+  let (stream, continuation) = AsyncStream<Response>.makeStream()
+  work.deliver = { continuation.yield($0) }
+  var iterator = stream.makeAsyncIterator()
+  let live = await iterator.next()
+  h.editor.receive(try #require(live), for: job)
+  _ = h.editor.act(.space)
+  let menu = try #require(h.editor.request)
+  h.editor.deferMenu()
+  work.requestMenu(timeout: .milliseconds(3))
+  let first = await iterator.next()
+  let initial = try #require(first)
+  try #require(initial.provisional && initial.usedModel)
+  h.editor.receive(initial, for: menu)
+  let shown = h.editor.candidates
+  #expect(shown.first == "京")
+  _ = h.editor.act(.next)
+  let next = try #require(h.editor.request)
+  let selection = h.editor.marked
+  let final = await iterator.next()
+  h.editor.receive(try #require(final), for: next)
+  #expect(h.editor.candidates.starts(with: shown))
+  #expect(h.editor.candidates.contains("京城"))
+  #expect(h.editor.marked == selection)
+  #expect(h.editor.request == nil)
+}
+
+@MainActor @Test func synchronousDeadlineUsesModelWithoutMainActorDelivery() throws {
+  var h = try Harness()
+  h.type(":kyp")
+  let job = try #require(h.editor.request)
+  let work = PredictionWork(
+    job,
+    preview: {
+      var result = Response([job.pieces.merged("京")])
+      result.previewOnly = true
+      return result
+    }
+  ) {
+    try? await Task.sleep(for: .seconds(2))
+    return Response([])
+  }
+  defer { work.cancel() }
+  let response = work.synchronousMenu()
+  #expect(response.choices.first?.surface == "京")
+  #expect(!response.provisional && !response.previewOnly)
 }
